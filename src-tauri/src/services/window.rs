@@ -1379,7 +1379,9 @@ fn extract_core_app_token(raw: &str) -> String {
         "brave", "chrome", "msedge", "edge", "firefox", "opera", "vivaldi", "arc",
         "spotify", "vlc", "whatsapp", "telegram", "discord", "slack", "teams", "zoom", "webex", "skype",
         "outlook", "code", "snippingtool", "screensketch", "camera", "soundrecorder", "calculator",
-        "notepad", "terminal", "powershell", "youtube", "youtubemusic",
+        "notepad", "terminal", "powershell", "youtubemusic", "youtube", "facebook", "instagram",
+        "chatgpt", "claude", "deepseek", "gemini", "perplexity", "antigravity",
+        "immersivecontrolpanel", "systemsettings", "settings", "vivo",
     ] {
         if lower.contains(known) {
             return if known == "edge" {
@@ -1387,7 +1389,9 @@ fn extract_core_app_token(raw: &str) -> String {
             } else if known == "screensketch" {
                 "snippingtool".to_string()
             } else if known == "youtubemusic" {
-                "youtube".to_string()
+                "youtube music".to_string()
+            } else if known == "immersivecontrolpanel" || known == "systemsettings" {
+                "settings".to_string()
             } else {
                 known.to_string()
             };
@@ -1899,10 +1903,18 @@ pub fn activate_app_window(
                         || (process_name == "applicationframehost.exe" && title.contains("whatsapp"))
                         || title.contains("whatsapp")));
 
+            let is_settings_proc = (ctx.core_id_token == "settings" || ctx.core_name_token == "settings")
+                && (process_name.contains("systemsettings")
+                    || (process_name == "applicationframehost.exe" && title.contains("settings")));
+            let is_antigravity_proc = (ctx.core_id_token == "antigravity" || ctx.core_name_token == "antigravity")
+                && (process_name.contains("antigravity") || title.contains("antigravity"));
+            let is_vivo_proc = (ctx.core_id_token == "vivo" || ctx.core_name_token == "vivo")
+                && (process_name.contains("vivo") || title.contains("vivo"));
+
             if is_pwa_match {
                 app_match_score += 220;
                 is_exact_window = true;
-            } else if is_whatsapp_proc {
+            } else if is_whatsapp_proc || is_settings_proc || is_antigravity_proc || is_vivo_proc {
                 app_match_score += 210;
                 is_exact_window = true;
             } else if is_media_pwa_candidate {
@@ -1932,6 +1944,7 @@ pub fn activate_app_window(
             let is_web_brand = matches!(
                 ctx.core_name_token.as_str(),
                 "youtube"
+                    | "youtube music"
                     | "whatsapp"
                     | "gmail"
                     | "telegram"
@@ -1940,11 +1953,16 @@ pub fn activate_app_window(
                     | "teams"
                     | "outlook"
                     | "instagram"
+                    | "facebook"
                     | "linkedin"
                     | "spotify"
                     | "netflix"
                     | "github"
                     | "chatgpt"
+                    | "claude"
+                    | "deepseek"
+                    | "gemini"
+                    | "perplexity"
                     | "reddit"
             );
             if is_browser && app_match_score == 0 && (is_web_brand || !is_browser_tok(&ctx.core_name_token)) {
@@ -2000,6 +2018,7 @@ pub fn activate_app_window(
     let is_packaged_native = id_lower.contains("5319275a.whatsappdesktop")
         || id_lower.contains("microsoft.windowscamera")
         || id_lower.contains("microsoft.screensketch")
+        || id_lower.contains("windows.immersivecontrolpanel")
         || id_lower.contains("msteams")
         || id_lower.contains("spotifyab")
         || (id_lower.contains('!')
@@ -2046,8 +2065,13 @@ pub fn activate_app_window(
         }
     }
 
-    // Step 3: Activate the highest-scoring candidate window (score >= 85 for browsers, or non-browser window)
-    if let Some(best) = context.candidates.iter().find(|c| !c.is_browser || c.score >= 85) {
+    // Step 3: Activate the highest-scoring candidate window (or fallback to the matching browser window if UIA didn't find a specific tab)
+    if let Some(best) = context
+        .candidates
+        .iter()
+        .find(|c| !c.is_browser || c.score >= 85)
+        .or_else(|| context.candidates.iter().find(|c| c.is_browser && c.score >= 40))
+    {
         unsafe {
             force_foreground_window(best.hwnd);
         }
@@ -2102,6 +2126,8 @@ pub fn activate_app_window(
         Some("msteams:".to_string())
     } else if id_lower.contains("screensketch") || name_lower.contains("snipping") {
         Some("ms-screenclip:".to_string())
+    } else if id_lower.contains("immersivecontrolpanel") || name_lower == "settings" {
+        Some("ms-settings:".to_string())
     } else {
         None
     };
@@ -2124,9 +2150,26 @@ pub fn activate_app_window(
         }
     }
 
-    // Step 6: Web URL fallback for web-based services (YouTube Music)
-    if id_lower.contains("youtube") || name_lower.contains("youtube") {
-        let wide_url: Vec<u16> = "https://music.youtube.com\0".encode_utf16().collect();
+    // Step 6: Web URL fallback for web-based services when no open window or tab was found
+    let fallback_url: Option<&str> = if id_lower.contains("music.youtube") || name_lower.contains("youtube music") {
+        Some("https://music.youtube.com")
+    } else if id_lower.contains("youtube") || name_lower.contains("youtube") {
+        Some("https://www.youtube.com")
+    } else if id_lower.contains("facebook") || name_lower.contains("facebook") {
+        Some("https://www.facebook.com")
+    } else if id_lower.contains("instagram") || name_lower.contains("instagram") {
+        Some("https://www.instagram.com")
+    } else if id_lower.contains("chatgpt") || name_lower.contains("chatgpt") {
+        Some("https://chatgpt.com")
+    } else if id_lower.contains("claude") || name_lower.contains("claude") {
+        Some("https://claude.ai")
+    } else if id_lower.contains("deepseek") || name_lower.contains("deepseek") {
+        Some("https://chat.deepseek.com")
+    } else {
+        None
+    };
+    if let Some(url) = fallback_url {
+        let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
         let wide_open: Vec<u16> = "open\0".encode_utf16().collect();
         unsafe {
             let res = ShellExecuteW(
