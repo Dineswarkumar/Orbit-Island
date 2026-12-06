@@ -270,8 +270,344 @@ fn detect_image_mime(stream_content_type: Option<String>, buffer: &[u8]) -> &'st
 }
 
 #[cfg(target_os = "windows")]
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+#[cfg(target_os = "windows")]
+fn adler32(data: &[u8]) -> u32 {
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    for &b in data {
+        s1 = (s1 + b as u32) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    (s2 << 16) | s1
+}
+
+#[cfg(target_os = "windows")]
+fn png_chunk(chunk_type: &[u8; 4], payload: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(payload);
+    let mut crc_buf = Vec::with_capacity(4 + payload.len());
+    crc_buf.extend_from_slice(chunk_type);
+    crc_buf.extend_from_slice(payload);
+    out.extend_from_slice(&crc32_ieee(&crc_buf).to_be_bytes());
+}
+
+#[cfg(target_os = "windows")]
+fn encode_rgba_png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
+    use base64::Engine;
+    if width == 0 || height == 0 || rgba.len() != (width as usize * height as usize * 4) {
+        return None;
+    }
+    // Check that the icon isn't completely transparent
+    if rgba.chunks_exact(4).all(|px| px[3] == 0) {
+        return None;
+    }
+
+    let stride = (width as usize) * 4;
+    let mut raw_scanlines = Vec::with_capacity((stride + 1) * height as usize);
+    for y in 0..height as usize {
+        raw_scanlines.push(0u8); // filter type 0 (None)
+        raw_scanlines.extend_from_slice(&rgba[y * stride..(y + 1) * stride]);
+    }
+
+    // Build stored-block zlib stream (no external compression dependency needed for small 32x32/48x48 icons)
+    let mut zlib = Vec::with_capacity(raw_scanlines.len() + 32);
+    zlib.push(0x78);
+    zlib.push(0x01);
+    let chunks = raw_scanlines.chunks(65535);
+    let total_chunks = chunks.len();
+    for (idx, block) in raw_scanlines.chunks(65535).enumerate() {
+        let is_last = idx + 1 == total_chunks;
+        zlib.push(if is_last { 0x01 } else { 0x00 });
+        let len = block.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    zlib.extend_from_slice(&adler32(&raw_scanlines).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 6; // RGBA
+    png_chunk(b"IHDR", &ihdr, &mut png);
+    png_chunk(b"IDAT", &zlib, &mut png);
+    png_chunk(b"IEND", &[], &mut png);
+
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    Some(format!("data:image/png;base64,{b64}"))
+}
+
+#[cfg(target_os = "windows")]
+fn hbitmap_to_png_data_url(hbm: windows_sys::Win32::Graphics::Gdi::HBITMAP) -> Option<String> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+
+    if hbm.is_null() {
+        return None;
+    }
+
+    let mut bmp: BITMAP = unsafe { std::mem::zeroed() };
+    let got = unsafe {
+        GetObjectW(
+            hbm as _,
+            std::mem::size_of::<BITMAP>() as i32,
+            &mut bmp as *mut _ as *mut _,
+        )
+    };
+    if got == 0 || bmp.bmWidth <= 0 || bmp.bmHeight == 0 {
+        return None;
+    }
+
+    let w = bmp.bmWidth as u32;
+    let h = bmp.bmHeight.unsigned_abs();
+    if w > 256 || h > 256 {
+        return None;
+    }
+
+    let hdc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
+    if hdc.is_null() {
+        return None;
+    }
+
+    let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
+    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    bi.bmiHeader.biWidth = w as i32;
+    bi.bmiHeader.biHeight = -(h as i32); // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+    let lines = unsafe {
+        GetDIBits(
+            hdc,
+            hbm,
+            0,
+            h,
+            buf.as_mut_ptr() as *mut _,
+            &mut bi,
+            DIB_RGB_COLORS,
+        )
+    };
+    unsafe { DeleteDC(hdc) };
+    if lines == 0 {
+        return None;
+    }
+
+    // Convert BGRA -> RGBA in place
+    for px in buf.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+
+    encode_rgba_png_data_url(w, h, &buf)
+}
+
+#[cfg(target_os = "windows")]
+fn hicon_to_png_data_url(hicon: windows_sys::Win32::UI::WindowsAndMessaging::HICON) -> Option<String> {
+    use windows_sys::Win32::Graphics::Gdi::DeleteObject;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+
+    if hicon.is_null() {
+        return None;
+    }
+
+    let mut info: ICONINFO = unsafe { std::mem::zeroed() };
+    if unsafe { GetIconInfo(hicon, &mut info) } == 0 {
+        return None;
+    }
+
+    let res = if !info.hbmColor.is_null() {
+        hbitmap_to_png_data_url(info.hbmColor)
+    } else {
+        None
+    };
+
+    unsafe {
+        if !info.hbmColor.is_null() {
+            DeleteObject(info.hbmColor as _);
+        }
+        if !info.hbmMask.is_null() {
+            DeleteObject(info.hbmMask as _);
+        }
+    }
+    res
+}
+
+#[cfg(target_os = "windows")]
+fn extract_icon_from_apps_folder(app_id: &str) -> Option<String> {
+    if !app_id.contains('!') {
+        return None;
+    }
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
+    use windows::core::HSTRING;
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let parsing = HSTRING::from(format!("shell:AppsFolder\\{}", app_id.trim()));
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&parsing, None).ok()?;
+        let hbm = factory
+            .GetImage(SIZE { cx: 48, cy: 48 }, SIIGBF_ICONONLY)
+            .ok()?;
+        let res = hbitmap_to_png_data_url(hbm.0 as _);
+        let _ = DeleteObject(HGDIOBJ(hbm.0));
+        res
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn extract_icon_from_exe_path(exe_path: &str) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    let wide: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut shfi: SHFILEINFOW = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        SHGetFileInfoW(
+            wide.as_ptr(),
+            0,
+            &mut shfi,
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        )
+    };
+    if ok == 0 || shfi.hIcon.is_null() {
+        return None;
+    }
+    let res = hicon_to_png_data_url(shfi.hIcon);
+    unsafe { DestroyIcon(shfi.hIcon) };
+    res
+}
+
+#[cfg(target_os = "windows")]
+fn find_running_exe_for_app(app_id: &str, app_name: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let trimmed_id = app_id.trim();
+    if (trimmed_id.contains('\\') || trimmed_id.contains('/'))
+        && trimmed_id.to_lowercase().ends_with(".exe")
+        && std::path::Path::new(trimmed_id).is_file()
+    {
+        return Some(trimmed_id.to_string());
+    }
+
+    let probe = format!("{} {}", app_id, app_name).to_lowercase();
+    let target_exe: Option<&str> = if probe.contains("chrome") {
+        Some("chrome.exe")
+    } else if probe.contains("brave") {
+        Some("brave.exe")
+    } else if probe.contains("msedge") || probe.contains("edge") {
+        Some("msedge.exe")
+    } else if probe.contains("firefox") {
+        Some("firefox.exe")
+    } else if probe.contains("antigravity") {
+        Some("antigravity.exe")
+    } else if probe.contains("discord") {
+        Some("discord.exe")
+    } else if probe.contains("whatsapp") {
+        Some("whatsapp")
+    } else if probe.contains("telegram") {
+        Some("telegram.exe")
+    } else if probe.contains("vivo") {
+        Some("vivo")
+    } else if probe.contains("settings") || probe.contains("immersivecontrolpanel") {
+        Some("systemsettings.exe")
+    } else if probe.contains("code") {
+        Some("code.exe")
+    } else {
+        None
+    };
+
+    let clean_name: String = app_name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase();
+
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+        return None;
+    }
+
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut found_path = None;
+
+    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let exe_name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+
+            let matched = if let Some(target) = target_exe {
+                exe_name == target || exe_name.contains(target)
+            } else if clean_name.len() >= 4 {
+                exe_name.trim_end_matches(".exe").contains(&clean_name)
+            } else {
+                false
+            };
+
+            if matched {
+                let h_proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID) };
+                if !h_proc.is_null() {
+                    let mut img_buf = [0u16; 1024];
+                    let mut img_len = img_buf.len() as u32;
+                    if unsafe { QueryFullProcessImageNameW(h_proc, 0, img_buf.as_mut_ptr(), &mut img_len) } != 0 {
+                        found_path = Some(String::from_utf16_lossy(&img_buf[..img_len as usize]));
+                    }
+                    unsafe { CloseHandle(h_proc) };
+                    if found_path.is_some() {
+                        break;
+                    }
+                }
+            }
+
+            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+
+    unsafe { CloseHandle(snap) };
+    found_path
+}
+
+#[cfg(target_os = "windows")]
 fn get_app_icon_base64(
     app_key: &str,
+    app_id: &str,
+    app_name: &str,
     display_info: &Option<windows::ApplicationModel::AppDisplayInfo>,
 ) -> Option<String> {
     static APP_ICON_CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -283,7 +619,7 @@ fn get_app_icon_base64(
         return Some(cached.clone());
     }
 
-    let loaded = (|| {
+    let from_winrt = (|| {
         use base64::Engine;
         let d_info = display_info.as_ref()?;
 
@@ -329,6 +665,13 @@ fn get_app_icon_base64(
         let b64 = base64::engine::general_purpose::STANDARD.encode(&buffer);
         Some(format!("data:{mime};base64,{b64}"))
     })();
+
+    let loaded = from_winrt
+        .or_else(|| extract_icon_from_apps_folder(app_id))
+        .or_else(|| {
+            find_running_exe_for_app(app_id, app_name)
+                .and_then(|exe| extract_icon_from_exe_path(&exe))
+        });
 
     if let Some(ref icon_data) = loaded {
         cache.insert(app_key.to_string(), icon_data.clone());
@@ -532,6 +875,16 @@ fn fetch_notifications_internal(
                                                             Some("LinkedIn".to_string())
                                                         } else if lower_str.contains("chatgpt") || lower_str.contains("openai") {
                                                             Some("ChatGPT".to_string())
+                                                        } else if lower_str.contains("claude.ai") || lower_str.contains("claude") {
+                                                            Some("Claude".to_string())
+                                                        } else if lower_str.contains("deepseek") {
+                                                            Some("DeepSeek".to_string())
+                                                        } else if lower_str.contains("gemini.google") {
+                                                            Some("Gemini".to_string())
+                                                        } else if lower_str.contains("perplexity") {
+                                                            Some("Perplexity".to_string())
+                                                        } else if lower_str.contains("facebook") || lower_str.contains("fb.com") {
+                                                            Some("Facebook".to_string())
                                                         } else if lower_str.contains("x.com") || lower_str.contains("twitter") {
                                                             Some("X".to_string())
                                                         } else if lower_str.contains("reddit") {
@@ -626,11 +979,11 @@ fn fetch_notifications_internal(
                 ];
 
                 let app_key = if !app_id.is_empty() {
-                    &app_id
+                    format!("{app_id}|{app_name}")
                 } else {
-                    &app_name
+                    app_name.clone()
                 };
-                let app_icon = get_app_icon_base64(app_key, &display_info);
+                let app_icon = get_app_icon_base64(&app_key, &app_id, &app_name, &display_info);
 
                 items.push(NotificationItem {
                     id,

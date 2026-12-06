@@ -16,10 +16,20 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
   const sizeClass = isCompact ? "w-10 h-10" : "w-9 h-9";
   const iconSizeClass = isCompact ? "w-5 h-5" : "w-[18px] h-[18px]";
 
-  // Brand the icon from the sender identity only. Notification text can mention
-  // another product (for example, a ChatGPT message containing “WhatsApp”) and
-  // must never change which app logo is shown.
-  const probe = `${notification.appName} ${notification.appId}`.toLowerCase();
+  // Brand the icon from the sender identity, and for browser notifications also inspect
+  // title/body for known web-origin domains (e.g. facebook.com, chatgpt.com, claude.ai).
+  const rawProbe = `${notification.appName} ${notification.appId}`.toLowerCase();
+  const isBrowserSender =
+    rawProbe.includes("chrome") ||
+    rawProbe.includes("brave") ||
+    rawProbe.includes("msedge") ||
+    rawProbe.includes("edge") ||
+    rawProbe.includes("firefox") ||
+    rawProbe.includes("opera") ||
+    rawProbe.includes("vivaldi");
+  const probe = isBrowserSender
+    ? `${rawProbe} ${notification.title} ${notification.body}`.toLowerCase()
+    : rawProbe;
 
   // 1. WhatsApp
   if (probe.includes("whatsapp")) {
@@ -125,7 +135,21 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
     );
   }
 
-  // 6. YouTube
+  // 6. YouTube Music & YouTube
+  if (probe.includes("youtube music") || probe.includes("music.youtube")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#FF0000" }}
+        title="YouTube Music"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="12" r="10" fill="#FF0000" stroke="white" strokeWidth="1.5" />
+          <polygon points="10,8.5 16.5,12 10,15.5" fill="white" />
+        </svg>
+      </div>
+    );
+  }
   if (probe.includes("youtube")) {
     return (
       <div
@@ -140,6 +164,109 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
         >
           <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
         </svg>
+      </div>
+    );
+  }
+
+  // 6b. Facebook
+  if (probe.includes("facebook") || probe.includes("fb.com")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#1877F2" }}
+        title="Facebook"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 6c. ChatGPT / OpenAI
+  if (probe.includes("chatgpt") || probe.includes("openai")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#10A37F" }}
+        title="ChatGPT"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M12 3a4.5 4.5 0 0 1 3.9 2.25 4.5 4.5 0 0 1 2.25 6.75 4.5 4.5 0 0 1-2.25 6.75A4.5 4.5 0 0 1 8.1 18.75 4.5 4.5 0 0 1 5.85 12 4.5 4.5 0 0 1 8.1 5.25 4.5 4.5 0 0 1 12 3z" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 6d. Claude
+  if (probe.includes("claude")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#D97757" }}
+        title="Claude"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round">
+          <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 6e. DeepSeek
+  if (probe.includes("deepseek")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#4D6BFE" }}
+        title="DeepSeek"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M19.5 8.5c-1.5-2.2-4.2-3.5-7.3-3.5C7.3 5 3.5 8.4 3.5 12.7c0 3.7 3 6.8 7.2 7.2 3.9.4 7.7-1.6 9.3-5 .4-.8-.4-1.6-1.2-1.2-1.4.7-3 .7-4.3.1 1.6-.8 2.8-2.3 3.2-4.1.2-.5.9-.6 1.8-1.2z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 6f. Windows Settings
+  if (probe.includes("immersivecontrolpanel") || probe.includes("systemsettings") || rawProbe.trim() === "settings") {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-slate-600 to-slate-800 border border-white/15`}
+        title="Windows Settings"
+      >
+        <svg className={`${iconSizeClass} text-sky-300`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 6g. Antigravity
+  if (probe.includes("antigravity")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-indigo-500 via-violet-600 to-cyan-500`}
+        title="Antigravity"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3 4 20h3.6l1.7-3.8h5.4L16.4 20H20L12 3zm-1.4 10.2L12 9.8l1.4 3.4h-2.8z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 6h. Vivo Office Kit
+  if (probe.includes("vivo")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#415FFF" }}
+        title={notification.appName || "vivo Office Kit"}
+      >
+        <span className="text-white font-black text-xs tracking-tight">vivo</span>
       </div>
     );
   }
