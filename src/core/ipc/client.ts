@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { AppConfig, AppConfigSchema } from "../types/config";
 import { MemoryReport } from "../types/telemetry";
 import { MediaSessionSnapshot, MediaSourceInfo } from "../types/media";
-import { NotificationSnapshot, PrivacyState } from "../types/notifications";
+import { ActivationOutcome, NotificationSnapshot, PrivacyState } from "../types/notifications";
+
+const notificationIconCache = new Map<string, Promise<string | null>>();
 import { ReminderItem } from "../types/reminders";
 import { HardwareMetrics, MemoryCleanResult } from "../types/hardware";
 import { ShelfItem } from "../types/shelf";
@@ -48,6 +50,7 @@ export const ipc = {
 
   setIslandState: async (
     state:
+      | "autohide_line"
       | "compact"
       | "compact_alert"
       | "compact_dual"
@@ -99,6 +102,25 @@ export const ipc = {
 
   getNotificationState: async (): Promise<NotificationSnapshot> => {
     return invoke<NotificationSnapshot>("get_notification_state");
+  },
+
+  getNotificationIcon: async (key: string): Promise<string | null> => {
+    const existing = notificationIconCache.get(key);
+    if (existing) {
+      return existing;
+    }
+    if (notificationIconCache.size >= 128) {
+      const oldestKey = notificationIconCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        notificationIconCache.delete(oldestKey);
+      }
+    }
+    const pending = invoke<string | null>("get_notification_icon", { key }).catch(() => {
+      notificationIconCache.delete(key);
+      return null;
+    });
+    notificationIconCache.set(key, pending);
+    return pending;
   },
 
   getNotificationAccessStatus: async (): Promise<string> => {
@@ -195,6 +217,22 @@ export const ipc = {
     return invoke<void>("share_files", { paths });
   },
 
+  startShelfFileDrag: async (path: string): Promise<void> => {
+    return invoke<void>("start_shelf_file_drag", { path });
+  },
+
+  copyFilesToClipboard: async (paths: string[]): Promise<number> => {
+    return invoke<number>("copy_files_to_clipboard", { paths });
+  },
+
+  sendFilesToOneDrive: async (paths: string[]): Promise<string> => {
+    return invoke<string>("send_files_to_onedrive", { paths });
+  },
+
+  saveDroppedWebAsset: async (url: string, kind: "image" | "video"): Promise<ShelfItem> => {
+    return invoke<ShelfItem>("save_dropped_web_asset", { url, kind });
+  },
+
   removeShelfItem: async (id: string): Promise<void> => {
     return invoke<void>("remove_shelf_item", { id });
   },
@@ -226,13 +264,21 @@ export const ipc = {
   activateAppSource: async (
     appId: string,
     appName: string,
-    titleHint?: string | null
+    titleHint?: string | null,
+    originHost?: string | null,
+    sourceKind?: "native" | "web" | null
   ): Promise<boolean> => {
     return invoke<boolean>("activate_app_source", {
       appId,
       appName,
       titleHint: titleHint ?? null,
+      originHost: originHost ?? null,
+      sourceKind: sourceKind ?? null,
     });
+  },
+
+  activateNotification: async (id: number): Promise<ActivationOutcome> => {
+    return invoke<ActivationOutcome>("activate_notification", { id });
   },
 
   revealDiagnosticLog: async (): Promise<string> => {

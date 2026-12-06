@@ -11,23 +11,77 @@ const SettingsApp = React.lazy(() =>
   import("./components/SettingsApp").then((module) => ({ default: module.SettingsApp }))
 );
 
+class RootErrorBoundary extends React.Component<
+  { children: React.ReactNode; isSettings: boolean },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode; isSettings: boolean }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          className={`h-full w-full flex flex-col items-center justify-center p-4 text-center ${
+            this.props.isSettings
+              ? "bg-[#0a0e17] text-slate-100"
+              : "bg-slate-950/90 text-white rounded-full"
+          }`}
+        >
+          <p className="text-xs font-bold text-rose-400">
+            ORBIT encountered a UI error
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1 max-w-md break-words">
+            {this.state.error.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-3 px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 text-xs font-bold cursor-pointer"
+          >
+            Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const detectIsSettingsWindow = (): boolean => {
+  if (typeof window !== "undefined" && window.location.search.includes("window=settings")) {
+    return true;
+  }
+  try {
+    return getCurrentWebviewWindow().label === "settings";
+  } catch {
+    return false;
+  }
+};
+
 const Root: React.FC = () => {
-  const isSettings =
-    window.location.search.includes("window=settings") ||
-    getCurrentWebviewWindow().label === "settings";
+  const isSettings = detectIsSettingsWindow();
 
   return (
-    <Suspense
-      fallback={
-        isSettings ? (
-          <div className="h-full w-full bg-slate-950" aria-label="Loading ORBIT Settings" />
-        ) : (
-          <StartupCapsule />
-        )
-      }
-    >
-      {isSettings ? <SettingsApp /> : <IslandApp />}
-    </Suspense>
+    <RootErrorBoundary isSettings={isSettings}>
+      <Suspense
+        fallback={
+          isSettings ? (
+            <div className="h-full w-full bg-[#0a0e17]" aria-label="Loading ORBIT Settings" />
+          ) : (
+            <StartupCapsule />
+          )
+        }
+      >
+        {isSettings ? <SettingsApp /> : <IslandApp />}
+      </Suspense>
+    </RootErrorBoundary>
   );
 };
 

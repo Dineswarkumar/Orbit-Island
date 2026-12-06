@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  Copy,
   FolderOpen,
   Printer,
   Share2,
@@ -13,7 +15,16 @@ import {
 } from "lucide-react";
 import { PinnedDestination } from "../../core/types/config";
 
-export type FileDropAction = "shelf" | "share" | "open" | "open_with" | "reveal" | "print" | `website:${string}`;
+export type FileDropAction =
+  | "shelf"
+  | "copy"
+  | "onedrive"
+  | "share"
+  | "open"
+  | "open_with"
+  | "reveal"
+  | "print"
+  | `website:${string}`;
 
 const targets: Array<{
   id: FileDropAction;
@@ -22,6 +33,8 @@ const targets: Array<{
   Icon: typeof Archive;
 }> = [
   { id: "shelf", title: "Save to Shelf", detail: "Keep a reference or copy", Icon: Archive },
+  { id: "copy", title: "Copy File", detail: "Ctrl+V into WhatsApp · Discord", Icon: Copy },
+  { id: "onedrive", title: "OneDrive", detail: "Save to OneDrive folder", Icon: Cloud },
   { id: "share", title: "Windows Share", detail: "Mail · WhatsApp · Teams + more", Icon: Share2 },
   { id: "open", title: "Open", detail: "Use the default app", Icon: AppWindow },
   { id: "open_with", title: "Open with…", detail: "Choose an installed app", Icon: AppWindow },
@@ -31,6 +44,7 @@ const targets: Array<{
 
 interface FileDropTrayProps {
   fileCount: number;
+  webDropSummary?: string | null;
   storageMode: "reference" | "copy";
   pinnedDestinations: PinnedDestination[];
   selected: FileDropAction;
@@ -43,6 +57,7 @@ interface FileDropTrayProps {
 
 export const FileDropTray: React.FC<FileDropTrayProps> = ({
   fileCount,
+  webDropSummary = null,
   storageMode,
   pinnedDestinations,
   selected,
@@ -59,7 +74,9 @@ export const FileDropTray: React.FC<FileDropTrayProps> = ({
           Drop to send
         </div>
         <div className="text-[10px] text-[var(--island-muted)]">
-          {message ?? `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${storageMode === "copy" ? "Managed copy" : "Reference only"}`}
+          {message ??
+            webDropSummary ??
+            `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${storageMode === "copy" ? "Managed copy" : "Reference only"}`}
         </div>
       </div>
       <button

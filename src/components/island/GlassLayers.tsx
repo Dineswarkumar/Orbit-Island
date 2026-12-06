@@ -5,7 +5,7 @@ export type GlassTone = "dark" | "light";
 
 /** Size (in CSS px) of the native window the live desktop capture was taken from. */
 export const CAPTURE_WINDOW_WIDTH = 860;
-export const CAPTURE_WINDOW_HEIGHT = 188;
+export const CAPTURE_WINDOW_HEIGHT = 190;
 
 // The SVG filter region is deliberately larger than any island state so the shell can
 // animate between sizes without the refraction layer ever clipping it.
@@ -26,12 +26,12 @@ interface LensProfile {
 }
 
 const LENS: Record<GlassMode, LensProfile> = {
-  // Normal: mostly clear with a restrained optical edge.
-  glass: { scale: 6, blur: 0.5, saturate: 1.06, brightness: 1.01 },
-  // Blurred: a soft privacy frost without obscuring the desktop.
-  frosted: { scale: 2, blur: 3, saturate: 1.04, brightness: 1.02 },
-  // Realistic: a subtle natural tint with moderate background softness.
-  smoked: { scale: 4, blur: 1, saturate: 1.1, brightness: 1.01 },
+  // Normal: crisp, clear optical glass with real-time rim refraction.
+  glass: { scale: 7, blur: 0.6, saturate: 1.08, brightness: 1.02 },
+  // Blurred: strong privacy frost that visibly softens the desktop behind the island.
+  frosted: { scale: 3, blur: 12, saturate: 1.18, brightness: 1.03 },
+  // Realistic / Tint: moderate softness with rich theme-colored crystal tint.
+  smoked: { scale: 5, blur: 4, saturate: 1.32, brightness: 1.01 },
 };
 
 const profile = (t: number) => Math.pow(1 - t, 2.2);
@@ -120,8 +120,14 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
   const filterId = `orbit-lens-${rawId}`;
   const lens = LENS[mode];
 
-  const mapX = useMemo(() => buildLensMap(Math.round(width), "x"), [width]);
-  const mapY = useMemo(() => buildLensMap(Math.round(height), "y"), [height]);
+  const mapX = useMemo(
+    () => buildLensMap(Math.round(width), "x"),
+    [width]
+  );
+  const mapY = useMemo(
+    () => buildLensMap(Math.round(height), "y"),
+    [height]
+  );
 
   const hasLiveBackdrop = !nativeBackdrop && !!backdropUrl;
 
@@ -132,7 +138,7 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
           <svg
             aria-hidden="true"
             focusable="false"
-            style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}
+            style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }}
           >
             <filter
               id={filterId}
@@ -225,8 +231,8 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
           className="orbit-glass-native"
           aria-hidden="true"
           style={{
-            backdropFilter: `blur(${Math.max(1, lens.blur * 1.6)}px) saturate(${lens.saturate})`,
-            WebkitBackdropFilter: `blur(${Math.max(1, lens.blur * 1.6)}px) saturate(${lens.saturate})`,
+            backdropFilter: `blur(${mode === "glass" ? 1 : mode === "smoked" ? 6 : 16}px) saturate(${lens.saturate})`,
+            WebkitBackdropFilter: `blur(${mode === "glass" ? 1 : mode === "smoked" ? 6 : 16}px) saturate(${lens.saturate})`,
           }}
         />
       )}

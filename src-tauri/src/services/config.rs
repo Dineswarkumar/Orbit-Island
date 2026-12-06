@@ -56,6 +56,10 @@ pub struct AppConfig {
     pub media_show_cover_art: bool,
     pub media_compact_mode: bool,
     pub pinned_destinations: Vec<PinnedDestination>,
+    pub top_gap_px: u32,
+    pub auto_hide_at_top: bool,
+    pub auto_hide_show_delay_ms: u32,
+    pub auto_hide_delay_sec: u32,
 }
 
 impl AppConfig {
@@ -155,6 +159,15 @@ impl AppConfig {
         if !["spectrum", "beats", "off"].contains(&self.media_visualizer_mode.as_str()) {
             return Err("Unsupported media visualizer mode".to_string());
         }
+        if self.top_gap_px < 1 || self.top_gap_px > 15 {
+            return Err("Top edge gap must be between 1 and 15 pixels".to_string());
+        }
+        if self.auto_hide_show_delay_ms > 1500 {
+            return Err("Auto-hide show delay must be between 0 and 1500 ms".to_string());
+        }
+        if self.auto_hide_delay_sec < 1 || self.auto_hide_delay_sec > 30 {
+            return Err("Auto-hide return delay must be between 1 and 30 seconds".to_string());
+        }
         Ok(())
     }
 }
@@ -200,6 +213,10 @@ impl Default for AppConfig {
             media_show_cover_art: true,
             media_compact_mode: false,
             pinned_destinations: Vec::new(),
+            top_gap_px: 10,
+            auto_hide_at_top: false,
+            auto_hide_show_delay_ms: 150,
+            auto_hide_delay_sec: 3,
         }
     }
 }
@@ -643,5 +660,37 @@ mod tests {
         let mut cfg_bad_net = config.clone();
         cfg_bad_net.network_activity_mode = "invalid".to_string();
         assert!(cfg_bad_net.validate().is_err());
+    }
+
+    #[test]
+    fn top_gap_and_auto_hide_config_bounds() {
+        let old_json = r#"{"theme":"obsidian","position":"top-center"}"#;
+        let defaults: AppConfig = serde_json::from_str(old_json).unwrap();
+        assert_eq!(defaults.top_gap_px, 10);
+        assert!(!defaults.auto_hide_at_top);
+        assert_eq!(defaults.auto_hide_show_delay_ms, 150);
+        assert_eq!(defaults.auto_hide_delay_sec, 3);
+        assert!(defaults.validate().is_ok());
+
+        for gap in [1, 8, 15] {
+            let mut cfg = defaults.clone();
+            cfg.top_gap_px = gap;
+            assert!(cfg.validate().is_ok());
+        }
+        for bad_gap in [0, 16] {
+            let mut cfg = defaults.clone();
+            cfg.top_gap_px = bad_gap;
+            assert!(cfg.validate().is_err());
+        }
+
+        let mut cfg_bad_show = defaults.clone();
+        cfg_bad_show.auto_hide_show_delay_ms = 1501;
+        assert!(cfg_bad_show.validate().is_err());
+
+        for bad_hide in [0, 31] {
+            let mut cfg = defaults.clone();
+            cfg.auto_hide_delay_sec = bad_hide;
+            assert!(cfg.validate().is_err());
+        }
     }
 }

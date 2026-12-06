@@ -1,8 +1,8 @@
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { AppConfig } from "../../core/types/config";
 import { ThemeMeta } from "../../core/theme";
 import { MediaSessionSnapshot, AudioSpectrumState } from "../../core/types/media";
-import { NotificationItem } from "../../core/types/notifications";
+import { formatActivationOutcome, NotificationItem } from "../../core/types/notifications";
 import { HardwareMetrics } from "../../core/types/hardware";
 import { NotificationBrandIcon } from "./NotificationBrandIcon";
 import { ipc } from "../../core/ipc/client";
@@ -117,6 +117,31 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
   audioSpectrum = null,
   onOpenHome,
 }) => {
+  const [activationStatus, setActivationStatus] = useState<string | null>(null);
+  const activationTimerRef = useRef<number | null>(null);
+
+  const handleActivateNotification = (notifId: number) => {
+    ipc
+      .activateNotification(notifId)
+      .then((outcome) => {
+        setActivationStatus(formatActivationOutcome(outcome));
+        if (activationTimerRef.current !== null) {
+          window.clearTimeout(activationTimerRef.current);
+        }
+        activationTimerRef.current = window.setTimeout(() => setActivationStatus(null), 1800);
+        if (outcome.kind !== "notFound") {
+          onDismissNotification(notifId);
+        }
+      })
+      .catch(() => {
+        setActivationStatus("Couldn't find app");
+        if (activationTimerRef.current !== null) {
+          window.clearTimeout(activationTimerRef.current);
+        }
+        activationTimerRef.current = window.setTimeout(() => setActivationStatus(null), 1800);
+      });
+  };
+
   const isIncomingCall = Boolean(
     transientNotif &&
       /incoming call|voice call|video call|is calling|meeting started/i.test(
@@ -461,30 +486,22 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
       className="absolute inset-0 flex items-center justify-between z-[3]"
       style={{
         opacity: isExpanded ? 0 : 1,
+        visibility: isExpanded ? "hidden" : "visible",
         transform: isExpanded
-          ? "translate3d(0, -6px, -32px) rotateX(22deg) scale(0.85)"
-          : "translate3d(0, 0, 0) scale(1)",
+          ? "translateY(-4px) scale(0.92)"
+          : "none",
         pointerEvents: isExpanded ? "none" : "auto",
         transition: prefersReducedMotion
           ? "none"
           : isExpanded
-          ? "opacity 110ms ease-out 0ms, transform 200ms cubic-bezier(0.32, 0, 0.67, 0) 0ms"
-          : "opacity 180ms ease-out 90ms, transform 280ms cubic-bezier(0.22, 1.25, 0.36, 1) 70ms",
+          ? "opacity 110ms ease-out 0ms, transform 180ms ease-out 0ms, visibility 0ms linear 120ms"
+          : "opacity 180ms ease-out 70ms, transform 240ms cubic-bezier(0.22, 1.18, 0.36, 1) 60ms, visibility 0ms linear 0ms",
       }}
     >
       {transientNotif && config.notificationsEnabled ? (
         /* Intermediate Transient 3D Notification Capsule */
         <div
-          onClick={() => {
-            ipc
-              .activateAppSource(
-                transientNotif.appId,
-                transientNotif.appName,
-                transientNotif.title
-              )
-              .catch(() => {});
-            onDismissNotification(transientNotif.id);
-          }}
+          onClick={() => handleActivateNotification(transientNotif.id)}
           onMouseMove={() => {
             if (!isNotifHovered && setIsNotifHovered) {
               setIsNotifHovered(true);
@@ -637,22 +654,18 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
           {isNotifHovered && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center justify-between w-full pt-1.5 mt-1 border-t border-white/15 shrink-0 z-20"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between w-full pt-1.5 mt-1 border-t border-white/15 shrink-0 relative z-30"
             >
               <div className="flex items-center space-x-1.5">
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    ipc
-                      .activateAppSource(
-                        transientNotif.appId,
-                        transientNotif.appName,
-                        transientNotif.title
-                      )
-                      .catch(() => {});
-                    onDismissNotification(transientNotif.id);
+                    handleActivateNotification(transientNotif.id);
                   }}
                   className={`px-3.5 py-1 rounded-lg text-[11.5px] font-bold orbit-keep-white transition-all cursor-pointer ${
                     isIncomingCall
@@ -661,11 +674,12 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                   }`}
                   title={isIncomingCall ? "Answer / Open Call window" : `Open ${transientNotif.appName}`}
                 >
-                  {isIncomingCall ? "Answer / Open Call" : "Open"}
+                  {activationStatus ?? (isIncomingCall ? "Answer / Open Call" : "Open")}
                 </button>
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onViewNotification?.(transientNotif);
@@ -680,6 +694,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDismissNotification(transientNotif.id);
@@ -1185,13 +1200,13 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
               title="Click to open Home"
             >
               <span
-                className="font-extrabold tracking-tight leading-none orbit-clock-3d text-[12px] text-white orbit-keep-white"
+                className="font-extrabold tracking-tight leading-none orbit-clock-3d text-[14.5px] text-white orbit-keep-white"
               >
                 {timeDisplay.timeStr}
               </span>
               {timeDisplay.ampm && (
                 <span
-                  className="text-[8px] font-extrabold leading-none uppercase tracking-wider text-[#818cf8]"
+                  className="text-[9.5px] font-extrabold leading-none uppercase tracking-wider text-[#818cf8]"
                 >
                   {timeDisplay.ampm}
                 </span>
@@ -1350,14 +1365,14 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
             {/* Clock on Left */}
             <div className="flex items-baseline space-x-1 shrink-0">
               <span
-                className="font-bold tracking-tight leading-none orbit-clock-3d text-[13.5px]"
+                className="font-bold tracking-tight leading-none orbit-clock-3d text-[16px]"
                 style={{ color: "var(--island-text)" }}
               >
                 {timeDisplay.timeStr}
               </span>
               {timeDisplay.ampm && (
                 <span
-                  className="text-[9px] font-bold leading-none uppercase tracking-wider"
+                  className="text-[10.5px] font-bold leading-none uppercase tracking-wider"
                   style={{
                     color: activeThemeMeta.accent || activeThemeMeta.color,
                     textShadow: `0 0 8px ${activeThemeMeta.borderGlow}`,

@@ -2,7 +2,12 @@ import React from "react";
 import { AppConfig } from "../../core/types/config";
 import { ThemeMeta } from "../../core/theme";
 import { MediaSessionSnapshot, AudioSpectrumState } from "../../core/types/media";
-import { NotificationItem, NotificationSnapshot, PrivacyState } from "../../core/types/notifications";
+import {
+  formatActivationOutcome,
+  NotificationItem,
+  NotificationSnapshot,
+  PrivacyState,
+} from "../../core/types/notifications";
 import { NotificationBrandIcon } from "./NotificationBrandIcon";
 import { FileShelfDrawer } from "./FileShelfDrawer";
 import { ShelfItem } from "../../core/types/shelf";
@@ -122,11 +127,30 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
 }) => {
   const [localShowTimerOverlay, setLocalShowTimerOverlay] = React.useState(false);
   const [localHomeSubView, setLocalHomeSubView] = React.useState<"auto" | "media" | "call" | "clock">("auto");
+  const [notifActivationStatus, setNotifActivationStatus] = React.useState<string | null>(null);
+  const handleActivateHomeNotification = (notifId: number) => {
+    ipc
+      .activateNotification(notifId)
+      .then((outcome) => {
+        setNotifActivationStatus(formatActivationOutcome(outcome));
+        window.setTimeout(() => setNotifActivationStatus(null), 1800);
+        if (outcome.kind !== "notFound") {
+          setShowHomeNotifications(false);
+        }
+      })
+      .catch(() => {
+        setNotifActivationStatus("Couldn't find app");
+        window.setTimeout(() => setNotifActivationStatus(null), 1800);
+      });
+  };
   const showTimerOverlay = showTimerOverlayProp !== undefined ? showTimerOverlayProp : localShowTimerOverlay;
   const setShowTimerOverlay = setShowTimerOverlayProp ?? setLocalShowTimerOverlay;
   const homeSubView = homeSubViewProp !== undefined ? homeSubViewProp : localHomeSubView;
   const setHomeSubView = setHomeSubViewProp ?? setLocalHomeSubView;
   const isCallOrPrivacyActive = Boolean(privacyState?.cameraActive || privacyState?.microphoneActive);
+  const showMusicBackPill = Boolean(isMediaActive && mediaSession && (showTimerOverlay || homeSubView === "clock"));
+  const placeEventInHeader = Boolean(todayNextEvent && !(showMusicBackPill && isCallOrPrivacyActive));
+  const hasBottomExtraPill = Boolean(expandedPrivacySentence || (todayNextEvent && !placeEventInHeader));
 
   // Auto-reset "call" view when call/privacy turns off
   React.useEffect(() => {
@@ -350,10 +374,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
 
         {/* 3D Notification Body Card */}
         <div
-          onClick={() => {
-            ipc.activateAppSource(displayNotif.appId, displayNotif.appName, displayNotif.title);
-            setShowHomeNotifications(false);
-          }}
+          onClick={() => handleActivateHomeNotification(displayNotif.id)}
           className="my-auto py-1.5 px-2.5 rounded-xl orbit-card-3d space-y-0.5 overflow-hidden select-text cursor-pointer hover:border-white/30 transition-colors"
           style={{ borderLeft: `2px solid ${activeThemeMeta.accent}` }}
           title={`Click to open ${displayNotif.appName}`}
@@ -393,8 +414,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                ipc.activateAppSource(displayNotif.appId, displayNotif.appName, displayNotif.title);
-                setShowHomeNotifications(false);
+                handleActivateHomeNotification(displayNotif.id);
               }}
               className={`px-2 py-0.5 rounded-md orbit-pill-badge-3d font-semibold hover:brightness-110 transition-colors cursor-pointer text-[9.5px] flex items-center space-x-1 ${
                 isIncomingCall
@@ -404,7 +424,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               style={{ color: isIncomingCall ? undefined : "var(--island-text)" }}
               title={isIncomingCall ? "Answer / Open Call window" : `Open ${displayNotif.appName}`}
             >
-              <span>{isIncomingCall ? "Answer / Open Call" : "Open"}</span>
+              <span>{notifActivationStatus ?? (isIncomingCall ? "Answer / Open Call" : "Open")}</span>
               <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
                 <polyline points="15 3 21 3 21 9" />
@@ -718,7 +738,11 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
           className="flex items-center gap-3 flex-1 min-h-0 cursor-pointer hover:opacity-95 transition-opacity relative z-10"
           title={`Click to open ${mediaSession.source_title}`}
         >
-          <div className={`${config.mediaCompactMode ? "w-[38px] h-[38px] rounded-lg" : "w-[52px] h-[52px] rounded-xl"} overflow-hidden shrink-0 border border-white/25 shadow-[0_6px_16px_rgba(0,0,0,0.65)] flex items-center justify-center bg-black/40`}>
+          <div className={`${config.mediaCompactMode ? "w-[38px] h-[38px] rounded-lg" : "w-[52px] h-[52px] rounded-xl"} overflow-hidden shrink-0 border border-white/25 flex items-center justify-center bg-black/40 transition-all duration-300 ${
+            mediaSession.playback_status === "playing"
+              ? "scale-[1.03] shadow-[0_8px_20px_rgba(0,0,0,0.7)]"
+              : "scale-100 shadow-[0_6px_16px_rgba(0,0,0,0.65)]"
+          }`}>
             {config.mediaShowCoverArt && mediaSession.track.thumbnail_base64 ? (
               <img
                 src={mediaSession.track.thumbnail_base64}
@@ -735,7 +759,10 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               </svg>
             )}
           </div>
-          <div className="flex flex-col min-w-0 flex-1 overflow-hidden justify-center">
+          <div
+            key={mediaSession.track.title || "unknown-track"}
+            className="flex flex-col min-w-0 flex-1 overflow-hidden justify-center orbit-track-enter"
+          >
             <span
               className="text-[14.5px] font-extrabold text-white orbit-keep-white leading-tight truncate tracking-tight"
               title={mediaSession.track.title}
@@ -873,7 +900,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 e.stopPropagation();
                 onMediaCommand("previous");
               }}
-              className={`w-8 h-8 rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.28)] flex items-center justify-center text-white orbit-keep-white transition-transform active:scale-90 cursor-pointer disabled:opacity-35 ${
+              className={`w-8 h-8 rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.28)] flex items-center justify-center text-white orbit-keep-white hover:scale-110 active:scale-90 transition-transform duration-150 cursor-pointer disabled:opacity-35 ${
                 isMediaCommandPending ? "pointer-events-none opacity-40" : ""
               }`}
               style={{ background: "color-mix(in srgb, var(--theme-accent-secondary) 35%, #0f172a)", borderColor: "color-mix(in srgb, var(--theme-accent) 45%, transparent)" }}
@@ -912,7 +939,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 e.stopPropagation();
                 onMediaCommand("toggle");
               }}
-              className={`w-10 h-10 rounded-full border-[1.5px] shadow-[0_0_18px_color-mix(in_srgb,var(--theme-accent)_85%,transparent),inset_0_1.5px_2px_rgba(255,255,255,0.65)] flex items-center justify-center text-white orbit-keep-white transition-all active:scale-90 cursor-pointer disabled:opacity-35 ${
+              className={`w-10 h-10 rounded-full border-[1.5px] shadow-[0_0_18px_color-mix(in_srgb,var(--theme-accent)_85%,transparent),inset_0_1.5px_2px_rgba(255,255,255,0.65)] flex items-center justify-center text-white orbit-keep-white hover:scale-110 active:scale-90 transition-transform duration-150 cursor-pointer disabled:opacity-35 ${
                 isMediaCommandPending
                   ? "opacity-60 cursor-wait pointer-events-none"
                   : ""
@@ -942,7 +969,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 e.stopPropagation();
                 onMediaCommand("next");
               }}
-              className={`w-8 h-8 rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.28)] flex items-center justify-center text-white orbit-keep-white transition-transform active:scale-90 cursor-pointer disabled:opacity-35 ${
+              className={`w-8 h-8 rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.28)] flex items-center justify-center text-white orbit-keep-white hover:scale-110 active:scale-90 transition-transform duration-150 cursor-pointer disabled:opacity-35 ${
                 isMediaCommandPending ? "pointer-events-none opacity-40" : ""
               }`}
               style={{ background: "color-mix(in srgb, var(--theme-accent-secondary) 35%, #0f172a)", borderColor: "color-mix(in srgb, var(--theme-accent) 45%, transparent)" }}
@@ -1034,6 +1061,40 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
           </button>
         </div>
 
+        {/* Optional Center Today's Schedule Event Pill (uses empty header gap cleanly) */}
+        {todayNextEvent && placeEventInHeader && (
+          <div className="flex-1 min-w-0 flex justify-center px-1.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCalendarSection?.();
+              }}
+              className="px-2.5 py-0.5 rounded-full orbit-pill-badge-3d flex items-center space-x-1 hover:bg-white/15 transition-colors cursor-pointer max-w-full min-w-0"
+              style={{
+                color:
+                  todayNextEvent.category === "exam"
+                    ? "#fb7185"
+                    : todayNextEvent.category === "deadline"
+                    ? "#f97316"
+                    : todayNextEvent.category === "holiday"
+                    ? "#34d399"
+                    : todayNextEvent.category === "meeting" || todayNextEvent.category === "event"
+                    ? "#fbbf24"
+                    : todayNextEvent.category === "class"
+                    ? "#38bdf8"
+                    : activeThemeMeta.color,
+              }}
+              title={`Today's Schedule: ${todayNextEvent.title} — Click to open Calendar`}
+            >
+              <span className="text-[10px] shrink-0">📅</span>
+              <span className="text-[10.5px] font-bold truncate">
+                {todayNextEvent.title}
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Top-Right Notifications & Visible Settings Button */}
         <div className="flex items-center space-x-1.5 shrink-0">
           {notificationSnapshot &&
@@ -1105,19 +1166,22 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
       </div>
 
       {/* Main Center Stage: 3D Floating Clock Typography & Date Subtitle */}
-      <div className="flex-1 flex flex-col items-center justify-center my-0.5 relative">
-        {/* 3D Floating Clock Typography */}
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center relative">
+        {/* 3D Floating Clock Typography (steps down cleanly when bottom privacy/event pills are active) */}
         <div
-          className="relative z-10 text-[50px] font-bold tracking-tight flex items-baseline justify-center leading-none select-none tabular-nums orbit-clock-3d"
+          className={`relative z-10 ${
+            hasBottomExtraPill ? "text-[38px]" : "text-[48px]"
+          } font-bold tracking-tight flex items-baseline justify-center leading-none select-none tabular-nums orbit-clock-3d transition-[font-size] duration-150`}
           style={{
             color: "var(--island-text)",
-            transform: "translateZ(14px)",
           }}
         >
           <span>{timeDisplay.timeStr}</span>
           {timeDisplay.ampm && (
             <span
-              className="text-[15px] font-semibold uppercase ml-2 align-baseline"
+              className={`${
+                hasBottomExtraPill ? "text-[13px] ml-1.5" : "text-[15px] ml-2"
+              } font-semibold uppercase align-baseline`}
               style={{ color: "var(--island-muted)" }}
             >
               {timeDisplay.ampm}
@@ -1127,89 +1191,92 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
 
         {/* Date Subtitle */}
         <div
-          className="relative z-10 text-[13.5px] font-bold tracking-normal mt-0.5"
+          className={`relative z-10 ${
+            hasBottomExtraPill ? "text-[12.5px] mt-0" : "text-[13.5px] mt-0.5"
+          } font-bold tracking-normal leading-tight`}
           style={{ color: "var(--island-text)", opacity: 0.92 }}
         >
           {formattedDate}
         </div>
-
-        {/* Repositioned Today's Schedule Event Pill with ample room */}
-        {todayNextEvent && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenCalendarSection?.();
-            }}
-            className="relative z-10 mt-1 px-3 py-0.5 rounded-full orbit-pill-badge-3d flex items-center space-x-1.5 hover:bg-white/15 transition-colors cursor-pointer max-w-[280px]"
-            style={{
-              color:
-                todayNextEvent.category === "exam"
-                  ? "#fb7185"
-                  : todayNextEvent.category === "deadline"
-                  ? "#f97316"
-                  : todayNextEvent.category === "holiday"
-                  ? "#34d399"
-                  : todayNextEvent.category === "meeting" || todayNextEvent.category === "event"
-                  ? "#fbbf24"
-                  : todayNextEvent.category === "class"
-                  ? "#38bdf8"
-                  : activeThemeMeta.color,
-            }}
-            title={`Today's Schedule: ${todayNextEvent.title} — Click to open Calendar`}
-          >
-            <span className="text-[11px] shrink-0">📅</span>
-            <span className="text-[11.5px] font-bold truncate">
-              {todayNextEvent.title}
-            </span>
-          </button>
-        )}
       </div>
 
-      {/* Bottom Controls Area: Detailed Privacy Pill (when active) AND Focus Timers */}
+      {/* Bottom Controls Area: Compact Event/Privacy Pill (when needed) AND Pinned Focus Timers */}
       <div className="relative z-10 flex flex-col items-center justify-center space-y-1 shrink-0 pb-0.5">
-        {/* 3D Frosted Privacy & Call Duration Pill */}
-        {expandedPrivacySentence && (
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              const app = privacyState?.microphoneApp || privacyState?.cameraApp || "";
-              if (app) {
-                ipc.activateAppSource("", app, null).catch(() => {});
-              }
-            }}
-            className="px-3 py-0.5 rounded-full orbit-pill-badge-3d flex items-center space-x-1.5 text-[10.5px] font-semibold max-w-[300px] truncate cursor-pointer hover:bg-white/15 transition-colors"
-            style={{ color: "var(--island-muted)" }}
-            title="Click to jump to active call/app window"
-          >
-          {privacyState?.cameraActive && (
-            <svg
-              className="w-3.5 h-3.5 shrink-0"
-              style={{ color: "#22c55e", filter: "drop-shadow(0 0 4px #22c55e80)" }}
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M4 7a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1.6l3.4-2.1a.8.8 0 0 1 1.2.7v9.6a.8.8 0 0 1-1.2.7L15 15.4V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" />
-            </svg>
-          )}
-          {privacyState?.microphoneActive && (
-            <svg
-              className="w-3.5 h-3.5 shrink-0"
-              style={{ color: "#facc15", filter: "drop-shadow(0 0 4px #facc1580)" }}
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 8a1 1 0 1 1 2 0 4 4 0 0 0 8 0 1 1 0 1 1 2 0 6 6 0 0 1-5 5.9V20h2a1 1 0 1 1 0 2H9a1 1 0 1 1 0-2h2v-3.1A6 6 0 0 1 6 11z" />
-            </svg>
-          )}
-          <span className="truncate">{expandedPrivacySentence}</span>
-          {callDurationSecs !== null && callDurationSecs !== undefined && callDurationSecs > 0 && (
-            <span className="text-[10.5px] font-bold text-emerald-400 tabular-nums ml-1 pl-1.5 border-l border-white/20 shrink-0">
-              📞 {formatSeconds(callDurationSecs)}
-            </span>
-          )}
-        </div>
-      )}
+        {hasBottomExtraPill && (
+          <div className="flex items-center justify-center gap-1.5 max-w-[332px] w-full">
+            {todayNextEvent && !placeEventInHeader && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenCalendarSection?.();
+                }}
+                className="px-2.5 py-0.5 rounded-full orbit-pill-badge-3d flex items-center space-x-1 hover:bg-white/15 transition-colors cursor-pointer min-w-0 max-w-[160px]"
+                style={{
+                  color:
+                    todayNextEvent.category === "exam"
+                      ? "#fb7185"
+                      : todayNextEvent.category === "deadline"
+                      ? "#f97316"
+                      : todayNextEvent.category === "holiday"
+                      ? "#34d399"
+                      : todayNextEvent.category === "meeting" || todayNextEvent.category === "event"
+                      ? "#fbbf24"
+                      : todayNextEvent.category === "class"
+                      ? "#38bdf8"
+                      : activeThemeMeta.color,
+                }}
+                title={`Today's Schedule: ${todayNextEvent.title} — Click to open Calendar`}
+              >
+                <span className="text-[10px] shrink-0">📅</span>
+                <span className="text-[10px] font-bold truncate">
+                  {todayNextEvent.title}
+                </span>
+              </button>
+            )}
+            {expandedPrivacySentence && (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const app = privacyState?.microphoneApp || privacyState?.cameraApp || "";
+                  if (app) {
+                    ipc.activateAppSource("", app, null).catch(() => {});
+                  }
+                }}
+                className="px-2.5 py-0.5 rounded-full orbit-pill-badge-3d flex items-center space-x-1 text-[10px] font-semibold min-w-0 max-w-[300px] truncate cursor-pointer hover:bg-white/15 transition-colors"
+                style={{ color: "var(--island-muted)" }}
+                title="Click to jump to active call/app window"
+              >
+                {privacyState?.cameraActive && (
+                  <svg
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: "#22c55e", filter: "drop-shadow(0 0 4px #22c55e80)" }}
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M4 7a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1.6l3.4-2.1a.8.8 0 0 1 1.2.7v9.6a.8.8 0 0 1-1.2.7L15 15.4V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" />
+                  </svg>
+                )}
+                {privacyState?.microphoneActive && (
+                  <svg
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: "#facc15", filter: "drop-shadow(0 0 4px #facc1580)" }}
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 8a1 1 0 1 1 2 0 4 4 0 0 0 8 0 1 1 0 1 1 2 0 6 6 0 0 1-5 5.9V20h2a1 1 0 1 1 0 2H9a1 1 0 1 1 0-2h2v-3.1A6 6 0 0 1 6 11z" />
+                  </svg>
+                )}
+                <span className="truncate">{expandedPrivacySentence}</span>
+                {callDurationSecs !== null && callDurationSecs !== undefined && callDurationSecs > 0 && (
+                  <span className="text-[10px] font-bold text-emerald-400 tabular-nums ml-0.5 pl-1 border-l border-white/20 shrink-0">
+                    📞 {formatSeconds(callDurationSecs)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Quick-Timer Bar / Active Countdown Bar */}
         <div className="flex items-center justify-center">

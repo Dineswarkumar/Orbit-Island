@@ -181,7 +181,11 @@ pub fn enforce_frameless(window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, position: &str) -> Result<(), String> {
+pub fn position_island_window<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+    position: &str,
+    top_gap_px: u32,
+) -> Result<(), String> {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
@@ -199,9 +203,9 @@ pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, posi
         "top-right" => (screen_width - 860.0 - 24.0).max(0.0),
         _ => (screen_width - 860.0) / 2.0,
     };
-    // Keep the island below a taskbar docked to the top edge. The old fixed 10px
-    // offset placed it directly over the taskbar and made its controls hard to reach.
-    let mut y_px = (10.0 * scale).round() as i32;
+    // Keep the island below a taskbar docked to the top edge, honoring the user's top gap (1..=15px).
+    let top_gap = top_gap_px.clamp(1, 15) as f64;
+    let mut y_px = (top_gap * scale).round() as i32;
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect};
@@ -210,14 +214,14 @@ pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, posi
         if !taskbar.is_null() {
             let mut rect: RECT = std::mem::zeroed();
             if GetWindowRect(taskbar, &mut rect) != 0 && rect.top <= 2 && rect.bottom > 0 {
-                y_px = rect.bottom.saturating_add((10.0 * scale).round() as i32);
+                y_px = rect.bottom.saturating_add((top_gap * scale).round() as i32);
             }
         }
     }
 
     let x_px = (x * scale).round() as i32;
     let width_px = (860.0 * scale).round() as i32;
-    let height_px = (188.0 * scale).round() as i32;
+    let height_px = (190.0 * scale).round() as i32;
 
     let pos_result = unsafe {
         SetWindowPos(
@@ -237,42 +241,47 @@ pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, posi
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, position: &str) -> Result<(), String> {
+pub fn position_island_window<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+    position: &str,
+    top_gap_px: u32,
+) -> Result<(), String> {
     let monitor = window
         .primary_monitor()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Primary monitor not found".to_string())?;
     let scale = monitor.scale_factor();
     let screen_width = monitor.size().width as f64 / scale;
+    let top_gap = top_gap_px.clamp(1, 15) as f64;
     let x = match position {
         "top-left" => 24.0,
         "top-right" => (screen_width - 860.0 - 24.0).max(0.0),
         _ => (screen_width - 860.0) / 2.0,
     };
     window
-        .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y: 10.0 }))
+        .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y: top_gap }))
         .map_err(|e| e.to_string())?;
     window
         .set_size(tauri::Size::Logical(tauri::LogicalSize {
             width: 860.0,
-            height: 188.0,
+            height: 190.0,
         }))
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[cfg(target_os = "windows")]
-pub fn init_island_window(window: &WebviewWindow, position: &str) -> Result<(), String> {
+pub fn init_island_window(window: &WebviewWindow, position: &str, top_gap_px: u32) -> Result<(), String> {
     enforce_frameless(window)?;
-    position_island_window(window, position)?;
+    position_island_window(window, position, top_gap_px)?;
     apply_island_region(window, "compact")?;
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn init_island_window(window: &WebviewWindow, position: &str) -> Result<(), String> {
+pub fn init_island_window(window: &WebviewWindow, position: &str, top_gap_px: u32) -> Result<(), String> {
     enforce_frameless(window)?;
-    position_island_window(window, position)?;
+    position_island_window(window, position, top_gap_px)?;
     Ok(())
 }
 
@@ -342,14 +351,15 @@ pub fn apply_island_region_sized(
 
     let (x1_f, y1_f, x2_f, y2_f, corner_f) = match state {
         "suppressed" => (0.0, 0.0, 0.0, 0.0, 0.0),
+        "autohide_line" => aligned_bounds(124.0, 16.0, 12.0),
         "compact" | "compact_alert" => dynamic_compact.unwrap_or_else(|| aligned_bounds(180.0, 48.0, 46.0)),
         "compact_dual" => dynamic_compact.unwrap_or_else(|| aligned_bounds(264.0, 48.0, 46.0)),
         "notification" => aligned_bounds(328.0, 74.0, 56.0),
         // Use a square-ended hit region for the notification action row. A large rounded
         // corner here clips the lower-right Dismiss button on Windows, especially at scaled DPI.
-        "notification_hover" => aligned_bounds(384.0, 150.0, 0.0),
-        "expanded" => aligned_bounds(368.0, 180.0, 56.0),
-        "drag_targets" => aligned_bounds(828.0, 188.0, 52.0),
+        "notification_hover" => aligned_bounds(392.0, 152.0, 0.0),
+        "expanded" => aligned_bounds(386.0, 186.0, 40.0),
+        "drag_targets" => aligned_bounds(828.0, 190.0, 52.0),
         _ => return Err(format!("Unsupported island state for region: {state}")),
     };
 
@@ -526,11 +536,12 @@ pub fn set_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmost:
         SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
     };
     if let Ok(hwnd) = window.hwnd() {
-        unsafe {
+        let hwnd_raw = hwnd.0 as isize;
+        let apply = move || unsafe {
             // Re-issuing HWND_TOPMOST on an already-topmost window moves it to the top of the
             // topmost band, i.e. ABOVE popup menus that were created after it. Skip the call
             // when the state already matches so right-click menus stay on top of the island.
-            let is_topmost = (GetWindowLongW(hwnd.0 as HWND, GWL_EXSTYLE) as u32
+            let is_topmost = (GetWindowLongW(hwnd_raw as HWND, GWL_EXSTYLE) as u32
                 & (WS_EX_TOPMOST as u32))
                 != 0;
             if is_topmost == topmost {
@@ -538,7 +549,7 @@ pub fn set_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmost:
             }
             let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
             SetWindowPos(
-                hwnd.0 as HWND,
+                hwnd_raw as HWND,
                 insert_after,
                 0,
                 0,
@@ -546,6 +557,9 @@ pub fn set_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmost:
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+        };
+        if window.run_on_main_thread(apply).is_err() {
+            apply();
         }
     }
 }
@@ -562,10 +576,11 @@ pub fn force_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmos
         SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     };
     if let Ok(hwnd) = window.hwnd() {
-        unsafe {
+        let hwnd_raw = hwnd.0 as isize;
+        let apply = move || unsafe {
             let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
             SetWindowPos(
-                hwnd.0 as HWND,
+                hwnd_raw as HWND,
                 insert_after,
                 0,
                 0,
@@ -573,6 +588,9 @@ pub fn force_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmos
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+        };
+        if window.run_on_main_thread(apply).is_err() {
+            apply();
         }
     }
 }
@@ -595,17 +613,35 @@ pub fn set_window_capture_stealth<R: tauri::Runtime>(
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
 
     if let Ok(hwnd) = window.hwnd() {
+        let hwnd_raw = hwnd.0 as isize;
         let affinity = if hide_from_capture {
             WDA_EXCLUDEFROMCAPTURE
         } else {
             WDA_NONE
         };
-        // Serialise with the live-backdrop sampler, which briefly toggles the same flag.
-        let _guard = CAPTURE_AFFINITY_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        unsafe {
-            let _ = SetWindowDisplayAffinity(hwnd.0 as HWND, affinity);
+        let apply = move || {
+            let _guard = CAPTURE_AFFINITY_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            unsafe {
+                let ok = SetWindowDisplayAffinity(hwnd_raw as HWND, affinity);
+                if ok == 0 {
+                    log::warn!(
+                        "SetWindowDisplayAffinity(affinity={affinity:#x}) failed with os error: {}",
+                        std::io::Error::last_os_error()
+                    );
+                }
+            }
+        };
+        // SetWindowDisplayAffinity must run on the window's owning UI thread for reliable
+        // DWM synchronization across screen-share and screenshot sessions.
+        if window.run_on_main_thread(apply).is_err() {
+            let _guard = CAPTURE_AFFINITY_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            unsafe {
+                let _ = SetWindowDisplayAffinity(hwnd_raw as HWND, affinity);
+            }
         }
     }
 }
@@ -1280,6 +1316,7 @@ pub fn capture_live_backdrop(
 pub fn ensure_window_on_screen<R: tauri::Runtime>(
     window: &WebviewWindow<R>,
     position: &str,
+    top_gap_px: u32,
 ) -> Result<(), String> {
     let monitor = match window.current_monitor().map_err(|e| e.to_string())? {
         Some(m) => m,
@@ -1300,7 +1337,7 @@ pub fn ensure_window_on_screen<R: tauri::Runtime>(
     let max_y = mon_pos.y + mon_size.height as i32;
 
     if win_pos.x < min_x || win_pos.x >= max_x || win_pos.y < min_y || win_pos.y >= max_y {
-        position_island_window(window, position)?;
+        position_island_window(window, position, top_gap_px)?;
     }
 
     Ok(())
@@ -1331,7 +1368,7 @@ fn is_generic_token(token: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn extract_core_app_token(raw: &str) -> String {
+pub(crate) fn extract_core_app_token(raw: &str) -> String {
     let lower = raw.trim().to_lowercase();
     if lower.is_empty() {
         return String::new();
@@ -1391,7 +1428,7 @@ fn extract_core_app_token(raw: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn force_foreground_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+pub(crate) unsafe fn force_foreground_window(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
@@ -1468,14 +1505,95 @@ fn is_common_stop_word(word: &str) -> bool {
     )
 }
 
-/// Uses Windows UI Automation (IUIAutomation) to find and select the exact browser tab
-/// matching `title_hint` or `core_name_token` inside `hwnd`.
 #[cfg(target_os = "windows")]
-fn try_activate_browser_tab_via_uia(
+pub(crate) fn extract_origin_core_token(origin_host: Option<&str>) -> String {
+    let Some(host) = origin_host else {
+        return String::new();
+    };
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return String::new();
+    }
+    let stripped = h
+        .strip_prefix("www.")
+        .or_else(|| h.strip_prefix("web."))
+        .or_else(|| h.strip_prefix("app."))
+        .or_else(|| h.strip_prefix("m."))
+        .unwrap_or(&h);
+    stripped.split('.').next().unwrap_or("").to_string()
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn browser_exe_name_for_token(token: &str) -> Option<&'static str> {
+    match token {
+        "chrome" => Some("chrome.exe"),
+        "msedge" | "edge" => Some("msedge.exe"),
+        "brave" => Some("brave.exe"),
+        "firefox" => Some("firefox.exe"),
+        "opera" => Some("opera.exe"),
+        "vivaldi" => Some("vivaldi.exe"),
+        "arc" => Some("arc.exe"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn resolve_browser_exe_from_registry(browser_token: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        KEY_READ, REG_SZ,
+    };
+
+    let exe_name = browser_exe_name_for_token(browser_token)?;
+    let subkey_str = format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{exe_name}\0");
+    let subkey: Vec<u16> = subkey_str.encode_utf16().collect();
+    let empty_val: [u16; 1] = [0];
+
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        unsafe {
+            let mut hkey = std::ptr::null_mut();
+            if RegOpenKeyExW(root, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+                let mut reg_buf = [0u8; 2048];
+                let mut reg_type = 0u32;
+                let mut reg_len = reg_buf.len() as u32;
+                let res = RegQueryValueExW(
+                    hkey,
+                    empty_val.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut reg_type,
+                    reg_buf.as_mut_ptr(),
+                    &mut reg_len,
+                );
+                let _ = RegCloseKey(hkey);
+                if res == 0 && reg_type == REG_SZ && reg_len > 1 {
+                    let u16_slice = std::slice::from_raw_parts(
+                        reg_buf.as_ptr() as *const u16,
+                        (reg_len as usize) / 2,
+                    );
+                    let len = u16_slice.iter().position(|&c| c == 0).unwrap_or(u16_slice.len());
+                    let path_str = String::from_utf16_lossy(&u16_slice[..len])
+                        .trim()
+                        .trim_matches('"')
+                        .to_string();
+                    if !path_str.is_empty() && std::path::Path::new(&path_str).exists() {
+                        return Some(path_str);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Uses Windows UI Automation (IUIAutomation) to find and select the exact browser tab
+/// matching `title_hint`, `origin_core_token`, or `core_name_token` inside `hwnd`.
+#[cfg(target_os = "windows")]
+pub(crate) fn try_activate_browser_tab_via_uia(
     hwnd: windows_sys::Win32::Foundation::HWND,
     title_hint: Option<&str>,
     core_id_token: &str,
     core_name_token: &str,
+    origin_core_token: &str,
 ) -> bool {
     use windows::Win32::Foundation::HWND as WinHwnd;
     use windows::Win32::System::Com::{
@@ -1572,6 +1690,13 @@ fn try_activate_browser_tab_via_uia(
                         && tab_name.contains(core_id_token)
                     {
                         tab_score += 75;
+                    }
+                    if !origin_core_token.is_empty()
+                        && origin_core_token.len() >= 2
+                        && !is_browser_token(origin_core_token)
+                        && tab_name.contains(origin_core_token)
+                    {
+                        tab_score += 95;
                     }
 
                     // Award "audio playing" bonus if the tab matched hint/brand OR if no title hint was given
@@ -1692,13 +1817,26 @@ pub fn activate_app_window(
     app_name: &str,
     title_hint: Option<&str>,
 ) -> Result<bool, String> {
+    activate_app_window_with_origin(app_id, app_name, title_hint, None, None)
+}
+
+#[cfg(target_os = "windows")]
+pub fn activate_app_window_with_origin(
+    app_id: &str,
+    app_name: &str,
+    title_hint: Option<&str>,
+    origin_host: Option<&str>,
+    source_kind: Option<&str>,
+) -> Result<bool, String> {
     static LAST_ACTIVATE: std::sync::Mutex<Option<(String, std::time::Instant)>> =
         std::sync::Mutex::new(None);
     let key = format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}|{}",
         app_id.trim().to_lowercase(),
         app_name.trim().to_lowercase(),
-        title_hint.unwrap_or("").trim().to_lowercase()
+        title_hint.unwrap_or("").trim().to_lowercase(),
+        origin_host.unwrap_or("").trim().to_lowercase(),
+        source_kind.unwrap_or("").trim().to_lowercase()
     );
     {
         let mut guard = LAST_ACTIVATE
@@ -1734,6 +1872,9 @@ pub fn activate_app_window(
     struct SearchContext {
         core_id_token: String,
         core_name_token: String,
+        origin_core_token: String,
+        origin_browser_token: String,
+        is_web_source: bool,
         is_packaged_native: bool,
         title_hint: Option<String>,
         current_pid: u32,
@@ -1786,6 +1927,20 @@ pub fn activate_app_window(
             // NEVER allow generic browser windows to be enumerated or scored as candidates!
             if ctx.is_packaged_native && is_generic_browser_proc {
                 return 1;
+            }
+
+            // If this notification came from a browser web app, strictly ignore native apps
+            // (so WhatsApp.exe / Discord.exe never hijack a Chrome/Brave/Edge web notification)
+            // and restrict candidates to the originating browser process when known.
+            if ctx.is_web_source {
+                if !is_generic_browser_proc {
+                    return 1;
+                }
+                if !ctx.origin_browser_token.is_empty()
+                    && !process_name.contains(&ctx.origin_browser_token)
+                {
+                    return 1;
+                }
             }
 
             let has_browser_suffix = title.ends_with(" - google chrome")
@@ -1909,7 +2064,10 @@ pub fn activate_app_window(
                     | "chatgpt"
                     | "reddit"
             );
-            if is_browser && app_match_score == 0 && (is_web_brand || !is_browser_tok(&ctx.core_name_token)) {
+            if is_browser
+                && app_match_score == 0
+                && (ctx.is_web_source || is_web_brand || !is_browser_tok(&ctx.core_name_token))
+            {
                 app_match_score += 40;
             }
 
@@ -1956,22 +2114,37 @@ pub fn activate_app_window(
     let current_pid = unsafe { GetCurrentProcessId() };
     let core_id_token = extract_core_app_token(app_id);
     let core_name_token = extract_core_app_token(app_name);
+    let origin_core_token = extract_origin_core_token(origin_host);
 
     let id_lower = app_id.to_lowercase();
     let name_lower = app_name.to_lowercase();
-    let is_packaged_native = id_lower.contains("5319275a.whatsappdesktop")
-        || id_lower.contains("microsoft.windowscamera")
-        || id_lower.contains("microsoft.screensketch")
-        || id_lower.contains("msteams")
-        || id_lower.contains("spotifyab")
-        || (id_lower.contains('!')
-            && !["chrome", "brave", "msedge", "edge", "firefox", "opera", "vivaldi", "arc"]
-                .iter()
-                .any(|b| id_lower.contains(b)));
+    let is_web_source = source_kind
+        .map(|s| s.eq_ignore_ascii_case("web"))
+        .unwrap_or(false)
+        || origin_host.map(|h| !h.trim().is_empty()).unwrap_or(false);
+    let origin_browser_token = if is_web_source && browser_exe_name_for_token(&core_id_token).is_some() {
+        core_id_token.clone()
+    } else {
+        String::new()
+    };
+
+    let is_packaged_native = !is_web_source
+        && (id_lower.contains("5319275a.whatsappdesktop")
+            || id_lower.contains("microsoft.windowscamera")
+            || id_lower.contains("microsoft.screensketch")
+            || id_lower.contains("msteams")
+            || id_lower.contains("spotifyab")
+            || (id_lower.contains('!')
+                && !["chrome", "brave", "msedge", "edge", "firefox", "opera", "vivaldi", "arc"]
+                    .iter()
+                    .any(|b| id_lower.contains(b))));
 
     let mut context = SearchContext {
         core_id_token,
         core_name_token,
+        origin_core_token,
+        origin_browser_token,
+        is_web_source,
         is_packaged_native,
         title_hint: title_hint.map(|s| s.to_lowercase()),
         current_pid,
@@ -1986,7 +2159,9 @@ pub fn activate_app_window(
 
     // Step 1: If there is an exact non-tabbed top-level window match (e.g. YouTube Music PWA, WhatsApp desktop window,
     // or a native app window), activate it DIRECTLY and never let browser tab search steal focus!
-    if let Some(exact) = context.candidates.iter().find(|c| c.is_exact_window) {
+    if !context.is_web_source
+        && let Some(exact) = context.candidates.iter().find(|c| c.is_exact_window)
+    {
         unsafe {
             force_foreground_window(exact.hwnd);
         }
@@ -1994,17 +2169,18 @@ pub fn activate_app_window(
     }
 
     // Step 2: If no exact top-level window exists, but browser candidates exist,
-    // search for a hidden background tab playing the media via Windows UI Automation
+    // search for a hidden background tab playing the media / web app via Windows UI Automation
     for cand in &context.candidates {
-        if cand.is_browser {
-            if try_activate_browser_tab_via_uia(
+        if cand.is_browser
+            && try_activate_browser_tab_via_uia(
                 cand.hwnd,
                 title_hint,
                 &context.core_id_token,
                 &context.core_name_token,
-            ) {
-                return Ok(true);
-            }
+                &context.origin_core_token,
+            )
+        {
+            return Ok(true);
         }
     }
 
@@ -2014,6 +2190,57 @@ pub fn activate_app_window(
             force_foreground_window(best.hwnd);
         }
         return Ok(true);
+    }
+
+    // Web source fallback: NEVER launch native apps (`shell:AppsFolder` / `whatsapp:` / `discord:`).
+    // Open https://<origin_host> in the originating browser executable instead.
+    if context.is_web_source {
+        if let Some(host) = origin_host.map(str::trim).filter(|h| !h.is_empty()) {
+            let target_url = if host.starts_with("https://") || host.starts_with("http://") {
+                host.to_string()
+            } else {
+                format!("https://{host}")
+            };
+            let wide_open: Vec<u16> = "open\0".encode_utf16().collect();
+            if let Some(browser_exe) = resolve_browser_exe_from_registry(&context.origin_browser_token) {
+                let wide_exe: Vec<u16> = browser_exe.encode_utf16().chain(std::iter::once(0)).collect();
+                let wide_url: Vec<u16> = target_url.encode_utf16().chain(std::iter::once(0)).collect();
+                unsafe {
+                    let res = ShellExecuteW(
+                        std::ptr::null_mut(),
+                        wide_open.as_ptr(),
+                        wide_exe.as_ptr(),
+                        wide_url.as_ptr(),
+                        std::ptr::null(),
+                        1,
+                    );
+                    if (res as isize) > 32 {
+                        return Ok(true);
+                    }
+                }
+            }
+            let wide_url: Vec<u16> = target_url.encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                let res = ShellExecuteW(
+                    std::ptr::null_mut(),
+                    wide_open.as_ptr(),
+                    wide_url.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                );
+                if (res as isize) > 32 {
+                    return Ok(true);
+                }
+            }
+        }
+        if let Some(browser_cand) = context.candidates.first() {
+            unsafe {
+                force_foreground_window(browser_cand.hwnd);
+            }
+            return Ok(true);
+        }
+        return Ok(false);
     }
 
     // Step 4: If it is a real packaged Windows App AUMID (contains '!'), or known Windows UWP app (WhatsApp Desktop),
@@ -2113,6 +2340,17 @@ pub fn activate_app_window(
     _app_id: &str,
     _app_name: &str,
     _title_hint: Option<&str>,
+) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn activate_app_window_with_origin(
+    _app_id: &str,
+    _app_name: &str,
+    _title_hint: Option<&str>,
+    _origin_host: Option<&str>,
+    _source_kind: Option<&str>,
 ) -> Result<bool, String> {
     Ok(false)
 }

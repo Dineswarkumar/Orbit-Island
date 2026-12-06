@@ -216,11 +216,11 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
                       ? "Could not boost available memory."
                       : boostResult === null
                       ? "Ask Windows to trim app working sets in this sign-in session so their pages can become available for other apps."
-                      : `Windows trimmed ${boostResult.trimmedProcesses} app working set${boostResult.trimmedProcesses === 1 ? "" : "s"}; available RAM changed by ${boostResult.freedMb.toFixed(1)} MB.`}
-                    className="px-1 py-0.5 text-[7.5px] font-bold tracking-tight whitespace-nowrap rounded orbit-card-3d hover:brightness-125 transition-all active:scale-95 leading-none cursor-pointer"
+                      : `Windows trimmed ${boostResult.trimmedProcesses} app working set${boostResult.trimmedProcesses === 1 ? "" : "s"}; reclaimed ~${boostResult.freedMb.toFixed(1)} MB.`}
+                    className="px-2 py-0.5 text-[8.5px] font-bold tracking-tight whitespace-nowrap rounded-md orbit-pill-badge-3d hover:brightness-125 transition-all active:scale-95 leading-none cursor-pointer"
                     style={{
                       color: trimError ? "#fb7185" : boostResult !== null ? "#4ade80" : "#c4b5fd",
-                      border: "1px solid rgba(167, 139, 250, 0.45)",
+                      border: "1px solid rgba(167, 139, 250, 0.5)",
                     }}
                   >
                     {isCleaning
@@ -228,8 +228,10 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
                       : trimError
                       ? "Error"
                       : boostResult !== null
-                      ? boostResult.freedMb > 0
-                        ? `-${boostResult.freedMb.toFixed(0)}M`
+                      ? boostResult.freedMb >= 1
+                        ? `-${Math.round(boostResult.freedMb)}M`
+                        : boostResult.trimmedProcesses > 0
+                        ? `${boostResult.trimmedProcesses}✓`
                         : "Done"
                       : "Boost"}
                   </button>

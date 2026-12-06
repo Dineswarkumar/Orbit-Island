@@ -120,6 +120,17 @@ pub fn show_share_ui_for_window_on_main_thread(
     handlers.insert(window_key, token);
     drop(handlers);
 
+    // Grant foreground activation right after an Explorer drag-and-drop so Windows 11
+    // opens the native Share sheet immediately instead of stalling or suppressing it.
+    unsafe {
+        let _ = windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+            windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+        );
+        let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+            hwnd as windows_sys::Win32::Foundation::HWND,
+        );
+    }
+
     if let Err(error) = unsafe { interop.ShowShareUIForWindow(hwnd_val) } {
         let _ = manager.RemoveDataRequested(token);
         let handlers = SHARE_HANDLERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));

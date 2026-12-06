@@ -1,6 +1,9 @@
+pub mod activation;
 pub mod config;
 pub mod db;
+pub mod drag_out;
 pub mod hardware;
+pub mod icon_resolver;
 pub mod loopback;
 pub mod logger;
 pub mod media;
