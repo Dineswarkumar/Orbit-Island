@@ -461,15 +461,16 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
       className="absolute inset-0 flex items-center justify-between z-[3]"
       style={{
         opacity: isExpanded ? 0 : 1,
+        visibility: isExpanded ? "hidden" : "visible",
         transform: isExpanded
-          ? "translate3d(0, -6px, -32px) rotateX(22deg) scale(0.85)"
-          : "translate3d(0, 0, 0) scale(1)",
+          ? "translateY(-4px) scale(0.92)"
+          : "none",
         pointerEvents: isExpanded ? "none" : "auto",
         transition: prefersReducedMotion
           ? "none"
           : isExpanded
-          ? "opacity 110ms ease-out 0ms, transform 200ms cubic-bezier(0.32, 0, 0.67, 0) 0ms"
-          : "opacity 180ms ease-out 90ms, transform 280ms cubic-bezier(0.22, 1.25, 0.36, 1) 70ms",
+          ? "opacity 110ms ease-out 0ms, transform 180ms ease-out 0ms, visibility 0ms linear 120ms"
+          : "opacity 180ms ease-out 70ms, transform 240ms cubic-bezier(0.22, 1.18, 0.36, 1) 60ms, visibility 0ms linear 0ms",
       }}
     >
       {transientNotif && config.notificationsEnabled ? (
@@ -637,12 +638,15 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
           {isNotifHovered && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center justify-between w-full pt-1.5 mt-1 border-t border-white/15 shrink-0 z-20"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between w-full pt-1.5 mt-1 border-t border-white/15 shrink-0 relative z-30"
             >
               <div className="flex items-center space-x-1.5">
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     ipc
@@ -666,6 +670,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onViewNotification?.(transientNotif);
@@ -680,6 +685,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDismissNotification(transientNotif.id);
@@ -1185,13 +1191,13 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
               title="Click to open Home"
             >
               <span
-                className="font-extrabold tracking-tight leading-none orbit-clock-3d text-[12px] text-white orbit-keep-white"
+                className="font-extrabold tracking-tight leading-none orbit-clock-3d text-[14.5px] text-white orbit-keep-white"
               >
                 {timeDisplay.timeStr}
               </span>
               {timeDisplay.ampm && (
                 <span
-                  className="text-[8px] font-extrabold leading-none uppercase tracking-wider text-[#818cf8]"
+                  className="text-[9.5px] font-extrabold leading-none uppercase tracking-wider text-[#818cf8]"
                 >
                   {timeDisplay.ampm}
                 </span>
@@ -1350,14 +1356,14 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
             {/* Clock on Left */}
             <div className="flex items-baseline space-x-1 shrink-0">
               <span
-                className="font-bold tracking-tight leading-none orbit-clock-3d text-[13.5px]"
+                className="font-bold tracking-tight leading-none orbit-clock-3d text-[16px]"
                 style={{ color: "var(--island-text)" }}
               >
                 {timeDisplay.timeStr}
               </span>
               {timeDisplay.ampm && (
                 <span
-                  className="text-[9px] font-bold leading-none uppercase tracking-wider"
+                  className="text-[10.5px] font-bold leading-none uppercase tracking-wider"
                   style={{
                     color: activeThemeMeta.accent || activeThemeMeta.color,
                     textShadow: `0 0 8px ${activeThemeMeta.borderGlow}`,

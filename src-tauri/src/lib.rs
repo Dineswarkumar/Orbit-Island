@@ -2,15 +2,18 @@ pub mod commands;
 pub mod services;
 
 use commands::{
-    activate_app_source, add_reminder, add_shelf_item, clear_all_notifications, clear_imported_calendar,
-    clear_local_data, clear_shelf, close_settings_window, delete_reminder, dismiss_notification,
-    free_up_memory, get_config, get_hardware_metrics, get_live_backdrop, get_media_sources, get_media_state,
+    activate_app_source, add_reminder, add_shelf_item, clear_all_notifications,
+    clear_imported_calendar, clear_local_data, clear_shelf, close_settings_window,
+    copy_files_to_clipboard, delete_reminder, dismiss_notification, free_up_memory, get_config,
+    get_hardware_metrics, get_live_backdrop, get_media_sources, get_media_state,
     get_memory_metrics, get_notification_access_status, get_notification_state, get_privacy_state,
-    get_reminders, get_shelf_items, get_weather, handle_file_drop, hide_island_window, media_seek, media_send_command,
-    open_external_url, open_settings_window, open_shelf_file, pick_and_import_calendar, pick_shelf_file,
-    pin_media_source, remove_shelf_item, request_notification_access, reveal_diagnostic_log,
-    save_config, set_island_state, share_files, show_context_menu, show_shelf_file_in_folder, toggle_reminder,
-    trigger_privacy_test, update_island_region, MediaState,
+    get_reminders, get_shelf_items, get_weather, handle_file_drop, hide_island_window, media_seek,
+    media_send_command, open_external_url, open_settings_window, open_shelf_file,
+    pick_and_import_calendar, pick_shelf_file, pin_media_source, remove_shelf_item,
+    request_notification_access, reveal_diagnostic_log, save_config, save_dropped_web_asset,
+    send_files_to_onedrive, set_island_state, share_files, show_context_menu,
+    show_shelf_file_in_folder, start_shelf_file_drag, toggle_reminder, trigger_privacy_test,
+    update_island_region, MediaState,
 };
 use services::config::load_config;
 use services::notifications::NotificationManager;
@@ -70,6 +73,46 @@ pub fn sync_tray_visibility(app: &tauri::AppHandle, island_visible: bool) -> Res
 
 fn tray_visibility_for_state(preference_enabled: bool, island_visible: bool) -> bool {
     preference_enabled || !island_visible
+}
+
+fn current_config(app: &tauri::AppHandle) -> services::config::AppConfig {
+    app.try_state::<std::sync::Arc<ConfigStore>>()
+        .map(|store| store.get())
+        .unwrap_or_else(|| load_config(app))
+}
+
+fn update_config_store(app: &tauri::AppHandle, cfg: &services::config::AppConfig) {
+    if let Some(store) = app.try_state::<std::sync::Arc<ConfigStore>>() {
+        store.update(cfg.clone());
+    }
+}
+
+fn reapply_window_presentation(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let cfg = current_config(app);
+    let _ = window.set_always_on_top(cfg.always_on_top);
+    services::window::force_window_topmost(window, cfg.always_on_top);
+    services::window::set_window_capture_stealth(window, cfg.hide_from_screen_capture);
+}
+
+pub fn apply_low_memory_webview_target(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        };
+        use windows_core::Interface;
+        let _ = window.with_webview(|wv| unsafe {
+            if let Ok(core) = wv.controller().CoreWebView2() {
+                if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                    let _ = core19.SetMemoryUsageTargetLevel(
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                    );
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
 }
 
 #[cfg(target_os = "windows")]
@@ -132,6 +175,17 @@ where
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        // Applied before Tauri initializes WebView2 so Chromium keeps a lean JS heap without starving secondary WebViews or disabling GPU glass rendering.
+        unsafe {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--js-flags=--max-old-space-size=128 --disable-background-networking --disable-component-update --disable-extensions --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            );
+        }
+    }
+
     services::logger::init_logger();
 
     tauri::Builder::default()
@@ -141,6 +195,7 @@ pub fn run() {
             }
             if let Some(window) = app.get_webview_window("main") {
                 if window.show().is_ok() {
+                    reapply_window_presentation(app, &window);
                     let _ = window.set_focus();
                     let _ = sync_tray_visibility(app, true);
                     let _ = app.emit("island-shown", ());
@@ -157,17 +212,18 @@ pub fn run() {
                     }
                 }
                 "ctx_pause_fullscreen" => {
-                    let mut cfg = load_config(app);
+                    let mut cfg = current_config(app);
                     cfg.pause_in_fullscreen = !cfg.pause_in_fullscreen;
                     match services::config::save_config(app, &cfg) {
                         Ok(()) => {
+                            update_config_store(app, &cfg);
                             let _ = app.emit("config-changed", &cfg);
                         }
                         Err(error) => log::error!("Failed to save pause_in_fullscreen from context menu: {error}"),
                     }
                 }
                 "ctx_expand_click" => {
-                    let mut cfg = load_config(app);
+                    let mut cfg = current_config(app);
                     cfg.expand_trigger = if cfg.expand_trigger == "click" {
                         "hover".to_string()
                     } else {
@@ -175,19 +231,21 @@ pub fn run() {
                     };
                     match services::config::save_config(app, &cfg) {
                         Ok(()) => {
+                            update_config_store(app, &cfg);
                             let _ = app.emit("config-changed", &cfg);
                         }
                         Err(error) => log::error!("Failed to save expand_trigger from context menu: {error}"),
                     }
                 }
                 "ctx_stealth_capture" => {
-                    let mut cfg = load_config(app);
+                    let mut cfg = current_config(app);
                     cfg.hide_from_screen_capture = !cfg.hide_from_screen_capture;
                     if let Some(main_win) = app.get_webview_window("main") {
                         services::window::set_window_capture_stealth(&main_win, cfg.hide_from_screen_capture);
                     }
                     match services::config::save_config(app, &cfg) {
                         Ok(()) => {
+                            update_config_store(app, &cfg);
                             let _ = app.emit("config-changed", &cfg);
                             let _ = app.emit("stealth-mode-toggled", cfg.hide_from_screen_capture);
                         }
@@ -233,9 +291,12 @@ pub fn run() {
                     }
                 }
                 "ctx_settings" | "settings" => {
-                    if let Err(error) = open_settings_window(app.clone()) {
-                        log::error!("Could not open ORBIT Settings from the menu: {error}");
-                    }
+                    let app_handle = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = open_settings_window(app_handle).await {
+                            log::error!("Could not open ORBIT Settings from the menu: {error}");
+                        }
+                    });
                 }
                 "toggle" => {
                     if let Some(main_win) = app.get_webview_window("main") {
@@ -250,6 +311,7 @@ pub fn run() {
                                     vis.user_manually_hidden.store(false, std::sync::atomic::Ordering::SeqCst);
                                 }
                                 if main_win.show().is_ok() {
+                                    reapply_window_presentation(app, &main_win);
                                     let _ = main_win.set_focus();
                                     let _ = sync_tray_visibility(app, true);
                                     let _ = app.emit("island-shown", ());
@@ -259,10 +321,11 @@ pub fn run() {
                     }
                 }
                 "hide_tray_icon" => {
-                    let mut cfg = load_config(app);
+                    let mut cfg = current_config(app);
                     cfg.show_system_tray_icon = false;
                     match services::config::save_config(app, &cfg) {
                         Ok(()) => {
+                            update_config_store(app, &cfg);
                             if let Some(main_win) = app.get_webview_window("main") {
                                 if !main_win.is_visible().unwrap_or(false) {
                                     if let Some(vis) = app.try_state::<std::sync::Arc<IslandVisibilityState>>() {
@@ -270,6 +333,7 @@ pub fn run() {
                                         vis.auto_suppressed_fullscreen.store(false, std::sync::atomic::Ordering::SeqCst);
                                     }
                                     if main_win.show().is_ok() {
+                                        reapply_window_presentation(app, &main_win);
                                         let _ = main_win.set_focus();
                                         let _ = app.emit("island-shown", ());
                                     }
@@ -307,10 +371,11 @@ pub fn run() {
                         "theme_nord" => "nord",
                         _ => "obsidian",
                     };
-                    let mut cfg = load_config(app);
+                    let mut cfg = current_config(app);
                     cfg.theme = theme_id.to_string();
                     match services::config::save_config(app, &cfg) {
                         Ok(()) => {
+                            update_config_store(app, &cfg);
                             let _ = app.emit("config-changed", &cfg);
                         }
                         Err(error) => log::error!("Failed to save theme from context menu: {error}"),
@@ -321,16 +386,18 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "settings" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                if let tauri::WindowEvent::Destroyed = event {
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(350));
+                        let _ = services::hardware::trim_own_process_tree();
+                    });
                 }
             } else if window.label() == "main" {
                 if let tauri::WindowEvent::ScaleFactorChanged { .. } = event {
                     let app = window.app_handle();
                     let cfg = load_config(app);
                     if let Some(main_win) = app.get_webview_window("main") {
-                        let _ = services::window::ensure_window_on_screen(&main_win, &cfg.position);
+                        let _ = services::window::ensure_window_on_screen(&main_win, &cfg.position, cfg.top_gap_px);
                     }
                 }
             }
@@ -370,15 +437,28 @@ pub fn run() {
 
             // Position the compact island on the primary monitor according to config.position.
             if let Some(main_win) = app.get_webview_window("main") {
-                if let Err(error) = services::window::init_island_window(&main_win, &initial_config.position) {
+                if let Err(error) = services::window::init_island_window(&main_win, &initial_config.position, initial_config.top_gap_px) {
                     log::error!("Failed to initialize island window geometry: {error}");
                 }
 
                 // Apply always_on_top and screen-capture stealth from config AFTER init_island_window
                 let _ = main_win.set_always_on_top(initial_config.always_on_top);
-                services::window::set_window_topmost(&main_win, initial_config.always_on_top);
+                services::window::force_window_topmost(&main_win, initial_config.always_on_top);
                 services::window::set_window_capture_stealth(&main_win, initial_config.hide_from_screen_capture);
+                apply_low_memory_webview_target(&main_win);
+
+                let drop_win = main_win.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    services::drag_out::install_unified_drop_target(&drop_win);
+                });
             }
+
+            // One-shot startup working-set trim once WebView2 initialization settles
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(6));
+                let _ = services::hardware::trim_own_process_tree();
+            });
 
             // Build Tray Menu
             let settings_item =
@@ -400,6 +480,7 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon);
             }
             let tray = tray_builder
+                .tooltip("ORBIT Dynamic Island")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
@@ -415,12 +496,23 @@ pub fn run() {
                             vis.auto_suppressed_fullscreen.store(false, std::sync::atomic::Ordering::SeqCst);
                         }
                         if let Some(main_win) = app.get_webview_window("main") {
+                            let was_visible = main_win.is_visible().unwrap_or(false);
                             if main_win.show().is_ok() {
+                                let cfg = app
+                                    .try_state::<std::sync::Arc<ConfigStore>>()
+                                    .map(|s| s.get())
+                                    .unwrap_or_else(|| load_config(&app));
+                                let _ = main_win.set_always_on_top(cfg.always_on_top);
+                                services::window::force_window_topmost(&main_win, cfg.always_on_top);
+                                services::window::set_window_capture_stealth(&main_win, cfg.hide_from_screen_capture);
                                 let _ = main_win.set_focus();
                                 if let Err(error) = sync_tray_visibility(&app, true) {
                                     log::error!("Could not restore tray preference after showing island: {error}");
                                 }
                                 let _ = app.emit("island-shown", ());
+                                if was_visible {
+                                    let _ = app.emit("hotkey-toggle-expand", ());
+                                }
                             }
                         }
                     }
@@ -509,6 +601,7 @@ pub fn run() {
                                                     vis_hk.user_manually_hidden.store(false, std::sync::atomic::Ordering::SeqCst);
                                                     vis_hk.auto_suppressed_fullscreen.store(false, std::sync::atomic::Ordering::SeqCst);
                                                     if main_win.show().is_ok() {
+                                                        reapply_window_presentation(&app_handle_hk, &main_win);
                                                         let _ = sync_tray_visibility(&app_handle_hk, true);
                                                         let _ = app_handle_hk.emit("island-shown", ());
                                                     }
@@ -527,6 +620,7 @@ pub fn run() {
                                                         vis_hk.user_manually_hidden.store(false, std::sync::atomic::Ordering::SeqCst);
                                                         vis_hk.auto_suppressed_fullscreen.store(false, std::sync::atomic::Ordering::SeqCst);
                                                         if main_win.show().is_ok() {
+                                                            reapply_window_presentation(&app_handle_hk, &main_win);
                                                             let _ = main_win.set_focus();
                                                             let _ = sync_tray_visibility(&app_handle_hk, true);
                                                             let _ = app_handle_hk.emit("island-shown", ());
@@ -650,7 +744,8 @@ pub fn run() {
                                 vis_fs.auto_suppressed_fullscreen.store(false, std::sync::atomic::Ordering::SeqCst);
                                 let _ = app_handle_fs.emit("fullscreen-state-changed", false);
                                 let _ = main_win.set_always_on_top(cfg.always_on_top);
-                                services::window::set_window_topmost(&main_win, cfg.always_on_top);
+                                services::window::force_window_topmost(&main_win, cfg.always_on_top);
+                                services::window::set_window_capture_stealth(&main_win, cfg.hide_from_screen_capture);
                                 if main_win.show().is_ok() {
                                     if let Err(error) = sync_tray_visibility(&app_handle_fs, true) {
                                         log::error!("Could not restore tray preference after fullscreen: {error}");
@@ -925,6 +1020,10 @@ pub fn run() {
             add_shelf_item,
             handle_file_drop,
             share_files,
+            start_shelf_file_drag,
+            copy_files_to_clipboard,
+            send_files_to_onedrive,
+            save_dropped_web_asset,
             remove_shelf_item,
             open_shelf_file,
             show_shelf_file_in_folder,

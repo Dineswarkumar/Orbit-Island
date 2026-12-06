@@ -24,7 +24,10 @@ pub fn get_config(app: AppHandle) -> Result<AppConfig, String> {
 
 #[tauri::command]
 pub fn show_context_menu(app: AppHandle, window: tauri::Window) -> Result<bool, String> {
-    let cfg = load_config(&app);
+    let cfg = app
+        .try_state::<std::sync::Arc<crate::ConfigStore>>()
+        .map(|store| store.get())
+        .unwrap_or_else(|| load_config(&app));
     let active_theme = cfg.theme.as_str();
 
     let pin_item =
@@ -172,7 +175,12 @@ pub fn show_context_menu(app: AppHandle, window: tauri::Window) -> Result<bool, 
                         let scale = monitor.scale_factor();
                         let logical_x = pt.x as f64 / scale;
                         let logical_y = pt.y as f64 / scale;
-                        logical_x >= 30.0 && logical_x <= 370.0 && logical_y >= 2.0 && logical_y <= 158.0
+                        let (left_x, right_x) = match cfg.position.as_str() {
+                            "top-left" => (0.0, 386.0),
+                            "top-right" => (860.0 - 386.0, 860.0),
+                            _ => ((860.0 - 386.0) / 2.0, (860.0 + 386.0) / 2.0),
+                        };
+                        logical_x >= left_x && logical_x <= right_x && logical_y >= 0.0 && logical_y <= 186.0
                     } else {
                         false
                     }
@@ -204,18 +212,22 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, Strin
     main_win
         .set_always_on_top(config.always_on_top)
         .map_err(|e| e.to_string())?;
-    crate::services::window::set_window_topmost(&main_win, config.always_on_top);
+    crate::services::window::force_window_topmost(&main_win, config.always_on_top);
     crate::services::window::set_window_capture_stealth(&main_win, config.hide_from_screen_capture);
-    if config.position != previous.position {
-        let _ = crate::services::window::position_island_window(&main_win, &config.position);
+    if config.position != previous.position || config.top_gap_px != previous.top_gap_px {
+        let _ = crate::services::window::position_island_window(&main_win, &config.position, config.top_gap_px);
     }
     if let Err(error) = persist_config(&app, &config) {
         if let Err(rollback_error) = main_win.set_always_on_top(previous.always_on_top) {
             log::error!("Failed to roll back always-on-top after config save failed: {rollback_error}");
         }
-        crate::services::window::set_window_topmost(&main_win, previous.always_on_top);
+        crate::services::window::force_window_topmost(&main_win, previous.always_on_top);
         crate::services::window::set_window_capture_stealth(&main_win, previous.hide_from_screen_capture);
         return Err(error);
+    }
+
+    if let Some(store) = app.try_state::<std::sync::Arc<crate::ConfigStore>>() {
+        store.update(config.clone());
     }
 
     let island_visible = main_win.is_visible().unwrap_or(false);
@@ -226,10 +238,6 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, Strin
     if let Some(vis) = app.try_state::<std::sync::Arc<crate::IslandVisibilityState>>() {
         vis.shortcuts_enabled
             .store(config.shortcuts_enabled, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    if let Some(store) = app.try_state::<std::sync::Arc<crate::ConfigStore>>() {
-        store.update(config.clone());
     }
 
     let _ = app.emit("config-changed", &config);
@@ -262,7 +270,7 @@ pub fn hide_island_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
+pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     if let Some(settings_win) = app.get_webview_window("settings") {
         settings_win.show().map_err(|e| e.to_string())?;
         settings_win.unminimize().map_err(|e| e.to_string())?;
@@ -271,10 +279,12 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
         let settings_win = tauri::WebviewWindowBuilder::new(
             &app,
             "settings",
-            tauri::WebviewUrl::App("index.html".into()),
+            tauri::WebviewUrl::App("index.html?window=settings".into()),
         )
         .title("ORBIT Settings")
-        .inner_size(640.0, 520.0)
+        .inner_size(980.0, 760.0)
+        .min_inner_size(760.0, 600.0)
+        .background_color(tauri::window::Color(10, 14, 23, 255))
         .resizable(true)
         .decorations(true)
         .always_on_top(false)
@@ -282,13 +292,7 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-        let win_clone = settings_win.clone();
-        settings_win.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = win_clone.hide();
-            }
-        });
+        crate::apply_low_memory_webview_target(&settings_win);
 
         settings_win.show().map_err(|e| e.to_string())?;
         settings_win.set_focus().map_err(|e| e.to_string())
@@ -298,7 +302,11 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn close_settings_window(app: AppHandle) -> Result<(), String> {
     if let Some(settings_win) = app.get_webview_window("settings") {
-        settings_win.hide().map_err(|e| e.to_string())?;
+        settings_win.close().map_err(|e| e.to_string())?;
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            let _ = crate::services::hardware::trim_own_process_tree();
+        });
     }
     Ok(())
 }
@@ -320,6 +328,26 @@ pub fn set_island_state(
 
     crate::services::window::apply_island_region_sized(&main_win, &state, width)?;
 
+    if state == "compact" {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LAST_COMPACT_TRIM_SECS: AtomicU64 = AtomicU64::new(0);
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let prev = LAST_COMPACT_TRIM_SECS.load(Ordering::Relaxed);
+        if now_secs.saturating_sub(prev) >= 60
+            && LAST_COMPACT_TRIM_SECS
+                .compare_exchange(prev, now_secs, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let _ = crate::services::hardware::trim_own_process_tree();
+            });
+        }
+    }
+
     // Smart Z-Order: When Always on Top is OFF in config (and not suppressed by fullscreen video),
     // temporarily promote the island to top for transient notifications, reminders, or active expansion,
     // then drop back behind normal windows as soon as it returns to compact idle.
@@ -329,11 +357,15 @@ pub fn set_island_state(
         .unwrap_or(false);
 
     if !is_fs_suppressed {
-        let cfg = load_config(&app);
+        let cfg = app
+            .try_state::<std::sync::Arc<crate::ConfigStore>>()
+            .map(|store| store.get())
+            .unwrap_or_else(|| load_config(&app));
         if !cfg.always_on_top {
+            // Respect Always on Top = OFF: only briefly elevate for transient alerts or active file drops,
+            // never for normal hover/expand, so the island stays behind active apps when user disabled Always on Top.
             let should_temp_top = state == "notification"
                 || state == "notification_hover"
-                || state == "expanded"
                 || state == "drag_targets"
                 || state == "compact_alert";
             let _ = main_win.set_always_on_top(should_temp_top);
@@ -770,8 +802,10 @@ pub async fn share_files(window: tauri::Window, paths: Vec<String>) -> Result<()
             let files = crate::services::windows_share::prepare_share_files(&validated_paths)?;
             let send_files = crate::services::windows_share::SendStorageFiles(files);
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let main_win = window.clone();
             window
                 .run_on_main_thread(move || {
+                    let _ = main_win.set_focus();
                     let files = send_files.take();
                     let res = crate::services::windows_share::show_share_ui_for_window_on_main_thread(hwnd, files);
                     let _ = tx.send(res);
@@ -787,6 +821,254 @@ pub async fn share_files(window: tauri::Window, paths: Vec<String>) -> Result<()
         let _ = (window, paths);
         Err("Windows app sharing is only available on Windows.".into())
     }
+}
+
+#[tauri::command]
+pub async fn start_shelf_file_drag(window: tauri::Window, path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let canonical = crate::services::db::validate_local_safe_path(&path)?;
+        if !canonical.is_file() {
+            return Err("Only regular files can be dragged out of Shelf.".to_string());
+        }
+        let norm_path = canonical.to_string_lossy().into_owned();
+        tauri::async_runtime::spawn_blocking(move || {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            window
+                .run_on_main_thread(move || {
+                    let res = crate::services::drag_out::start_file_drag_on_ui_thread(vec![norm_path]);
+                    let _ = tx.send(res);
+                })
+                .map_err(|e| format!("Failed to start drag on UI thread: {e}"))?;
+            rx.recv().map_err(|e| format!("Drag response channel closed: {e}"))?
+        })
+        .await
+        .map_err(|error| format!("Drag worker stopped unexpectedly: {error}"))?
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, path);
+        Err("Native drag-out is only supported on Windows.".into())
+    }
+}
+
+#[tauri::command]
+pub fn copy_files_to_clipboard(paths: Vec<String>) -> Result<usize, String> {
+    let validated_paths = paths
+        .iter()
+        .map(|raw_path| {
+            let path = crate::services::db::validate_local_safe_path(raw_path)?;
+            if !path.is_file() {
+                return Err("Only regular files can be copied to the clipboard.".to_string());
+            }
+            Ok(path.to_string_lossy().into_owned())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    crate::services::drag_out::copy_files_to_clipboard(&validated_paths)
+}
+
+pub fn resolve_onedrive_drops_dir() -> Result<std::path::PathBuf, String> {
+    for key in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                let base = std::path::PathBuf::from(trimmed);
+                if base.is_dir() {
+                    return Ok(base.join("ORBIT Drops"));
+                }
+            }
+        }
+    }
+    Err("OneDrive folder not detected. Sign in to OneDrive on Windows to use this target.".to_string())
+}
+
+fn unique_dest_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
+    let candidate = dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = std::path::Path::new(file_name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    for idx in 1..10_000 {
+        let next_name = if ext.is_empty() {
+            format!("{stem} ({idx})")
+        } else {
+            format!("{stem} ({idx}).{ext}")
+        };
+        let next = dir.join(next_name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!(
+        "{stem}_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    ))
+}
+
+#[tauri::command]
+pub async fn send_files_to_onedrive(paths: Vec<String>) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("No files provided to save to OneDrive.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dest_dir = resolve_onedrive_drops_dir()?;
+        std::fs::create_dir_all(&dest_dir)
+            .map_err(|e| format!("Could not create ORBIT Drops folder in OneDrive: {e}"))?;
+        let mut copied = 0usize;
+        for raw_path in &paths {
+            let canonical = crate::services::db::validate_local_safe_path(raw_path)?;
+            if !canonical.is_file() {
+                return Err("Only regular files can be sent to OneDrive.".to_string());
+            }
+            let file_name = canonical
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "orbit_drop".to_string());
+            let target = unique_dest_path(&dest_dir, &file_name);
+            std::fs::copy(&canonical, &target)
+                .map_err(|e| format!("Failed to copy '{file_name}' to OneDrive: {e}"))?;
+            copied += 1;
+        }
+        Ok(format!(
+            "Saved {copied} {} to OneDrive\\ORBIT Drops",
+            if copied == 1 { "file" } else { "files" }
+        ))
+    })
+    .await
+    .map_err(|e| format!("OneDrive copy task failed: {e}"))?
+}
+
+pub fn validate_web_asset_url(raw_url: &str) -> Result<String, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
+        return Err("Invalid dropped web asset URL.".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("Only http:// or https:// web assets can be downloaded.".to_string());
+    }
+    let after_scheme = trimmed.split_once("://").map(|(_, rest)| rest).unwrap_or("");
+    let host_port = after_scheme.split('/').next().unwrap_or("");
+    let host = host_port
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(host_port)
+        .trim_start_matches('[')
+        .split(']')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "0.0.0.0"
+        || host.ends_with(".local")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("169.254.")
+    {
+        return Err("Blocked private or local network URL.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn infer_asset_filename(url: &str, kind: &str) -> String {
+    let path_part = url.split('?').next().unwrap_or(url).split('#').next().unwrap_or(url);
+    let raw_name = path_part.rsplit('/').next().unwrap_or("");
+    let cleaned: String = raw_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+        .collect();
+    let default_ext = if kind.eq_ignore_ascii_case("video") {
+        "mp4"
+    } else {
+        "png"
+    };
+    if cleaned.is_empty() {
+        return format!("web_{kind}.{default_ext}");
+    }
+    if cleaned.contains('.') {
+        cleaned
+    } else {
+        format!("{cleaned}.{default_ext}")
+    }
+}
+
+#[tauri::command]
+pub async fn save_dropped_web_asset(
+    url: String,
+    kind: String,
+    db: tauri::State<'_, Arc<crate::services::db::DatabaseManager>>,
+) -> Result<crate::services::db::ShelfItem, String> {
+    let valid_url = validate_web_asset_url(&url)?;
+    let filename = infer_asset_filename(&valid_url, &kind);
+    let db = db.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        use std::os::windows::process::CommandExt;
+        #[cfg(target_os = "windows")]
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let now_nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("orbit_web_{now_nanos}"));
+        std::fs::create_dir_all(&temp_dir)
+            .map_err(|e| format!("Failed to create temporary download directory: {e}"))?;
+        let temp_file = temp_dir.join(&filename);
+
+        let curl_exe = crate::services::db::get_curl_path();
+        let mut cmd = std::process::Command::new(curl_exe);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.args([
+            "--location",
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "26214400",
+            "--proto",
+            "=http,=https",
+            "--output",
+        ])
+        .arg(&temp_file)
+        .arg("--")
+        .arg(&valid_url);
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed to download web asset: {e}"))?;
+
+        if !output.status.success() {
+            let err_msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err(if err_msg.is_empty() {
+                "Could not download dropped web asset (server refused or exceeded 25 MB limit).".to_string()
+            } else {
+                format!("Could not download dropped web asset: {err_msg}")
+            });
+        }
+
+        let res = db.add_shelf_item_with_mode(&temp_file.to_string_lossy(), "copy");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        res
+    })
+    .await
+    .map_err(|e| format!("Web asset download worker stopped unexpectedly: {e}"))?
 }
 
 #[tauri::command]
@@ -1147,5 +1429,28 @@ mod tests {
 
         let curl = crate::services::db::get_curl_path();
         assert!(curl.to_string_lossy().to_lowercase().contains("curl"));
+    }
+
+    #[test]
+    fn test_validate_web_asset_url() {
+        assert!(super::validate_web_asset_url("https://example.com/photo.png").is_ok());
+        assert!(super::validate_web_asset_url("http://cdn.example.com/clip.mp4").is_ok());
+        assert!(super::validate_web_asset_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(super::validate_web_asset_url("javascript:alert(1)").is_err());
+        assert!(super::validate_web_asset_url("http://localhost:8080/secret").is_err());
+        assert!(super::validate_web_asset_url("http://127.0.0.1/admin").is_err());
+        assert!(super::validate_web_asset_url("http://192.168.1.10/img.png").is_err());
+    }
+
+    #[test]
+    fn test_infer_asset_filename() {
+        assert_eq!(
+            super::infer_asset_filename("https://example.com/media/pic.webp?size=lg", "image"),
+            "pic.webp"
+        );
+        assert_eq!(
+            super::infer_asset_filename("https://example.com/", "video"),
+            "web_video.mp4"
+        );
     }
 }

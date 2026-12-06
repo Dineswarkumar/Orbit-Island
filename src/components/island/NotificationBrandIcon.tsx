@@ -182,36 +182,111 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
     );
   }
 
-  // 9. Web Browser (Chrome / Edge / Brave / Firefox)
-  if (
-    probe.includes("chrome") ||
-    probe.includes("msedge") ||
-    probe.includes("edge") ||
-    probe.includes("brave") ||
-    probe.includes("firefox")
-  ) {
+  // 9. Spotify
+  if (probe.includes("spotify")) {
     return (
       <div
-        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-blue-500 to-indigo-600`}
-        title={notification.appName}
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#1DB954" }}
+        title="Spotify"
       >
-        <svg
-          className={`${iconSizeClass} text-white`}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <circle cx="12" cy="12" r="10" />
-          <line x1="2" y1="12" x2="22" y2="12" />
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12S6.2 22.5 12 22.5 22.5 17.8 22.5 12 17.8 1.5 12 1.5zm4.81 15.14a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.57-1.04 8.49-.59 11.66 1.34.35.22.46.68.25 1.02zm1.47-3.27a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.54-1.8c4.36-1.32 9.78-.68 13.49 1.6.44.27.58.85.31 1.29zm.13-3.4C14.53 7.67 8.13 7.46 4.44 8.58a1.12 1.12 0 1 1-.65-2.15c4.24-1.29 11.31-1.04 15.77 1.61a1.12 1.12 0 1 1-1.15 1.93z" />
         </svg>
       </div>
     );
   }
 
-  // 10. Native app icon extracted by WinRT. These bitmaps ship with generous transparent
-  // padding, so render them unframed (no tile/border) and scaled up so the logo reads clearly.
+  // 10. Microsoft Teams
+  if (probe.includes("teams")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#505AC9" }}
+        title="Microsoft Teams"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zm-6 1a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm5.5 2H13v8.5a3.5 3.5 0 0 0 7 0V12a2 2 0 0 0-2-2h-2.5zM5 10a2 2 0 0 0-2 2v5a4 4 0 0 0 8 0v-5a2 2 0 0 0-2-2H5z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 11. Zoom
+  if (probe.includes("zoom")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#2D8CFF" }}
+        title="Zoom"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M4 7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H4zm14 2.5 4-2.5v10l-4-2.5V9.5z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 12. VS Code
+  if (probe.includes("visual studio code") || probe.includes("vscode") || /\bcode\b/.test(probe)) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#007ACC" }}
+        title="VS Code"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="m17.5 2.5-9.2 8.4L4.2 7.8 2.5 9l3.7 3-3.7 3 1.7 1.2 4.1-3.1 9.2 8.4L21.5 19V5l-4-2.5zm0 4.2v10.6L11.6 12l5.9-5.3z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 13. X / Twitter
+  if (probe.includes("twitter") || /\bx\.com\b/.test(probe)) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-neutral-900 border border-white/15`}
+        title="X"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 14. LinkedIn
+  if (probe.includes("linkedin")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md`}
+        style={{ backgroundColor: "#0A66C2" }}
+        title="LinkedIn"
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 15. Windows Clock / Alarms & Calendar
+  if (probe.includes("windowsalarms") || probe.includes("clock") || probe.includes("calendar")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-sky-500 to-cyan-600`}
+        title={notification.appName}
+      >
+        <svg className={`${iconSizeClass} text-white`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <circle cx="12" cy="13" r="8" />
+          <path d="M12 9v4l2.5 1.5M5 3 2 6m20 0-3-3" />
+        </svg>
+      </div>
+    );
+  }
+
+  // 16. Native app icon extracted by WinRT (including browsers like Brave/Chrome/Edge/Firefox when Windows supplies their logo).
   if (notification.appIcon) {
     return (
       <div
@@ -222,25 +297,83 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
           src={notification.appIcon}
           alt={notification.appName}
           draggable={false}
-          className="w-full h-full object-contain scale-[1.3] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
+          className="w-full h-full object-contain scale-[1.25] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
         />
       </div>
     );
   }
 
-  // 11. Generic Theme Fallback Bell
+  // 17. Distinct Browser Fallbacks when Windows did not supply a bitmap logo
+  if (probe.includes("brave")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-orange-500 to-rose-600 text-white font-black text-xs`}
+        title={notification.appName || "Brave"}
+      >
+        Br
+      </div>
+    );
+  }
+  if (probe.includes("chrome")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-emerald-500 via-amber-400 to-rose-500 text-white font-black text-xs`}
+        title={notification.appName || "Google Chrome"}
+      >
+        Ch
+      </div>
+    );
+  }
+  if (probe.includes("msedge") || probe.includes("edge")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-cyan-400 to-blue-600 text-white font-black text-xs`}
+        title={notification.appName || "Microsoft Edge"}
+      >
+        Ed
+      </div>
+    );
+  }
+  if (probe.includes("firefox")) {
+    return (
+      <div
+        className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-gradient-to-br from-amber-500 to-purple-600 text-white font-black text-xs`}
+        title={notification.appName || "Firefox"}
+      >
+        Fx
+      </div>
+    );
+  }
+
+  // 18. Deterministic App Monogram Fallback (crisp initials on a hashed gradient instead of a generic bell)
+  const cleanLabel = (notification.appName || notification.appId || "App").trim();
+  const words = cleanLabel.split(/[\s._-]+/).filter(Boolean);
+  const initials =
+    words.length >= 2
+      ? `${words[0][0]}${words[1][0]}`.toUpperCase()
+      : cleanLabel.slice(0, 2).toUpperCase();
+  const palette = [
+    "from-sky-500 to-indigo-600",
+    "from-emerald-500 to-teal-600",
+    "from-amber-500 to-orange-600",
+    "from-violet-500 to-fuchsia-600",
+    "from-rose-500 to-pink-600",
+  ];
+  let hash = 0;
+  for (let i = 0; i < cleanLabel.length; i++) {
+    hash = (hash * 31 + cleanLabel.charCodeAt(i)) >>> 0;
+  }
+  const grad = palette[hash % palette.length];
+
   return (
     <div
-      className={`${sizeClass} rounded-xl overflow-hidden shrink-0 shadow-md flex items-center justify-center bg-white/10 border border-white/15`}
+      className={`${sizeClass} rounded-xl overflow-hidden shrink-0 shadow-md flex items-center justify-center bg-gradient-to-br ${grad} border border-white/20 text-white font-extrabold ${
+        isCompact ? "text-xs" : "text-[11px]"
+      }`}
+      style={{ boxShadow: `0 4px 12px color-mix(in srgb, ${fallbackColor} 25%, rgba(0,0,0,0.45))` }}
+      title={notification.appName}
     >
-      <svg
-        className={`${iconSizeClass} drop-shadow-sm`}
-        style={{ color: fallbackColor }}
-        viewBox="0 0 24 24"
-        fill="currentColor"
-      >
-        <path d="M12 2a6 6 0 0 0-6 6v3.586l-.707.707A1 1 0 0 0 6 14h12a1 1 0 0 0 .707-1.707L18 11.586V8a6 6 0 0 0-6-6zm0 18a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 20z" />
-      </svg>
+      {initials || "AP"}
     </div>
   );
 };

@@ -173,25 +173,57 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
             : undefined
         }
       >
-        <div className="text-center leading-tight">
-          <div
-            className="text-[12px] font-extrabold tracking-tight truncate cursor-pointer hover:opacity-80 transition-opacity"
-            style={{
-              color: selectedDayStyle ? selectedDayStyle.hex : activeThemeMeta.color,
-            }}
+        <div className="w-full flex items-center justify-between gap-0.5">
+          <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
-              const now = new Date();
-              setCalendarMonth(now);
-              setSelectedCalendarDate(now);
+              const prev = new Date(curYear, curMonth - 1, 1);
+              setCalendarMonth(prev);
+              setSelectedCalendarDate(prev);
             }}
-            title="Click to jump to Today"
+            className="w-4 h-5 rounded flex items-center justify-center hover:bg-white/10 text-[12px] font-bold cursor-pointer shrink-0 transition-colors"
+            style={{ color: "var(--island-muted)" }}
+            title="Previous month"
+            aria-label="Previous month"
           >
-            {monthName}
+            ‹
+          </button>
+          <div className="min-w-0 flex-1 text-center leading-tight">
+            <div
+              className="text-[11px] font-extrabold tracking-tight truncate cursor-pointer hover:opacity-80 transition-opacity"
+              style={{
+                color: selectedDayStyle ? selectedDayStyle.hex : activeThemeMeta.color,
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const now = new Date();
+                setCalendarMonth(now);
+                setSelectedCalendarDate(now);
+              }}
+              title="Click to jump to Today"
+            >
+              {monthName}
+            </div>
+            <div className="text-[9.5px] font-semibold tabular-nums" style={{ color: "var(--island-muted)" }}>
+              {selectedYear}
+            </div>
           </div>
-          <div className="text-[10px] font-semibold text-white/70 tabular-nums">
-            {selectedYear}
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const next = new Date(curYear, curMonth + 1, 1);
+              setCalendarMonth(next);
+              setSelectedCalendarDate(next);
+            }}
+            className="w-4 h-5 rounded flex items-center justify-center hover:bg-white/10 text-[12px] font-bold cursor-pointer shrink-0 transition-colors"
+            style={{ color: "var(--island-muted)" }}
+            title="Next month"
+            aria-label="Next month"
+          >
+            ›
+          </button>
         </div>
 
         {/* Sculpted 3D Day Number */}
@@ -221,7 +253,7 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
               e.stopPropagation();
               setShowTaskDrawer((prev) => !prev);
             }}
-            className="mt-1 px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold transition-all cursor-pointer orbit-keep-white max-w-[92px] truncate hover:brightness-110"
+            className="mt-1.5 px-3 py-1 rounded-full text-[9.5px] font-extrabold leading-none transition-all cursor-pointer orbit-keep-white max-w-[92px] truncate hover:brightness-110 flex items-center justify-center"
             style={
               selectedDayStyle
                 ? {
@@ -271,7 +303,8 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
                       e.stopPropagation();
                       onImportCalendar();
                     }}
-                    className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white/90 cursor-pointer flex items-center space-x-1 transition-colors"
+                    className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 cursor-pointer flex items-center space-x-1 transition-colors"
+                    style={{ color: "var(--island-text)" }}
                     title="Import Academic or Office Schedule (.ics, .csv, .json)"
                   >
                     <span>📥 Import</span>
@@ -283,7 +316,8 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
                     e.stopPropagation();
                     setShowTaskDrawer(false);
                   }}
-                  className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer"
+                  className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                  style={{ color: "var(--island-text)" }}
                 >
                   Grid
                 </button>
@@ -292,7 +326,7 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
 
             <div className="flex-1 overflow-y-auto space-y-1 my-1 pr-0.5">
               {selectedDateReminders.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-[11px] font-medium text-white/45">
+                <div className="h-full flex items-center justify-center text-[11px] font-medium" style={{ color: "var(--island-muted)" }}>
                   No events scheduled for this date.
                 </div>
               ) : (
@@ -344,16 +378,15 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
                           {catStyle.badge}
                         </span>
                         {timeStr && (
-                          <span className="text-[9.5px] font-mono text-white/60 tabular-nums shrink-0">
+                          <span className="text-[9.5px] font-mono tabular-nums shrink-0" style={{ color: "var(--island-muted)" }}>
                             {timeStr}
                           </span>
                         )}
                         <span
                           className={`text-[11.5px] truncate font-semibold ${
-                            rem.isCompleted
-                              ? "line-through text-white/40"
-                              : "text-white/95"
+                            rem.isCompleted ? "line-through opacity-50" : ""
                           }`}
+                          style={{ color: "var(--island-text)" }}
                           title={rem.title}
                         >
                           {rem.title}
@@ -365,7 +398,8 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
                           e.stopPropagation();
                           onDeleteReminder(rem.id);
                         }}
-                        className="text-white/40 hover:text-rose-400 text-[11px] px-1 cursor-pointer"
+                        className="opacity-60 hover:opacity-100 hover:text-rose-400 text-[11px] px-1 cursor-pointer"
+                        style={{ color: "var(--island-muted)" }}
                         title="Delete event"
                       >
                         ✕
@@ -377,6 +411,8 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
             </div>
 
             <form
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
               onSubmit={async (e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -434,15 +470,19 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
               <input
                 type="text"
                 value={newReminderTitle}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
                 onChange={(e) => setNewReminderTitle(e.target.value)}
                 placeholder="New task or event..."
                 disabled={isAddingTask}
-                className="flex-1 min-w-0 orbit-well-3d rounded-md px-2 py-0.5 text-[10.5px] text-white placeholder-white/40 focus:outline-none focus:border-white/30"
+                style={{ color: "var(--island-text)" }}
+                className="flex-1 min-w-0 select-text orbit-well-3d rounded-md px-2 py-1 text-[11px] font-medium placeholder:opacity-50 focus:outline-none focus:ring-1 focus:ring-sky-400/60"
               />
               <button
                 type="submit"
                 disabled={!newReminderTitle.trim() || isAddingTask}
-                className="px-2.5 py-0.5 rounded-md orbit-pill-badge-3d font-bold text-[10.5px] disabled:opacity-30 cursor-pointer"
+                className="px-2.5 py-1 rounded-md orbit-pill-badge-3d font-bold text-[10.5px] disabled:opacity-30 cursor-pointer shrink-0"
                 style={{ color: activeThemeMeta.accent }}
               >
                 {isAddingTask ? "Adding…" : "Add"}
@@ -456,48 +496,18 @@ export const CalendarSection: React.FC<CalendarSectionProps> = ({
           </div>
         ) : (
           <>
-            {/* Weekday Header + Month Prev/Next Controls */}
-            <div className="relative flex items-center pb-1 border-b border-white/10 shrink-0">
-              <div
-                className="grid grid-cols-7 w-full pr-9 text-center text-[10px] font-bold"
-                style={{ color: "var(--island-muted)" }}
-              >
-                {["S", "M", "T", "W", "T", "F", "S"].map((d, idx) => (
-                  <span key={`${d}-${idx}`}>{d}</span>
-                ))}
-              </div>
-              <div className="absolute right-0 flex items-center space-x-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const prev = new Date(curYear, curMonth - 1, 1);
-                    setCalendarMonth(prev);
-                    setSelectedCalendarDate(prev);
-                  }}
-                  className="w-4 h-4 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 text-[11px] font-bold cursor-pointer"
-                  title="Previous month"
-                >
-                  ‹
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const next = new Date(curYear, curMonth + 1, 1);
-                    setCalendarMonth(next);
-                    setSelectedCalendarDate(next);
-                  }}
-                  className="w-4 h-4 rounded flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 text-[11px] font-bold cursor-pointer"
-                  title="Next month"
-                >
-                  ›
-                </button>
-              </div>
+            {/* Full-width Weekday Header */}
+            <div
+              className="grid grid-cols-7 w-full pb-1 border-b border-white/10 shrink-0 text-center text-[10px] font-bold"
+              style={{ color: "var(--island-muted)" }}
+            >
+              {["S", "M", "T", "W", "T", "F", "S"].map((d, idx) => (
+                <span key={`${d}-${idx}`}>{d}</span>
+              ))}
             </div>
 
-            {/* 7-Column Calendar Matrix with Full-Cell Category Highlighting (Zero Micro-Dot Collisions) */}
-            <div className="grid grid-cols-7 gap-y-1 text-center my-auto pr-9">
+            {/* Full-width 7-Column Calendar Matrix Aligned with Weekday Header */}
+            <div className="grid grid-cols-7 gap-y-1 text-center my-auto w-full">
               {Array.from({ length: firstDayIndex }).map((_, i) => (
                 <div key={`empty-${i}`} className="h-[20px]" />
               ))}

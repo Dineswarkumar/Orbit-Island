@@ -8,7 +8,7 @@
 [![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-1.90%2B-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Version](https://img.shields.io/badge/Version-3.2.5-emerald)](#)
+[![Version](https://img.shields.io/badge/Version-3.2.7-emerald)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -44,6 +44,14 @@ The screenshots below show ORBIT's light and dark Liquid Glass themes, notificat
 ### Drag-to-expand file tray
 
 Dragging files onto ORBIT opens a horizontal target tray that follows the selected glass or opaque theme. Targets include Shelf, Windows Share, Open, Open with, File Explorer, Print, and up to six pinned web destinations. Windows Share passes the selected files to Windows, which lists compatible installed share targets such as Outlook/Mail, WhatsApp, Teams, Nearby Sharing, and OneNote when available for that Windows version, account, app installation, and file type. ORBIT cannot force an app to appear or control the app's recipient/compose screen; Windows and the destination app handle that next step. A pinned web destination saves the files to Shelf, opens the site, and reveals the saved file for manual upload; websites do not receive automatic file attachments. Saved Shelf files can also be sent to Windows Open with or opened beside a pinned site. Shelf can keep a path reference without copying file data, or make a managed copy limited by available storage. Text and links can be saved to Shelf with a per-item keep-after-restart option. ORBIT does not monitor the clipboard in the background. Drag-to-expand can be switched off in Settings.
+
+### Version 3.2.7 updates
+
+- **Real-Time Liquid Glass & Distinct Modes**: Restored live compositor desktop capture/reflections across Normal, Realistic (tint), and Blurred modes so every glass mode renders distinctly with real-time refraction.
+- **Auto-Hide at Top & Adjustable Top Edge Gap**: Added a `1px–15px` Top Edge Gap slider and an Auto-Hide at Top mode (collapses idle pill into a slim top bar with configurable hover-to-show and return-to-hide delays).
+- **Shelf Redesign & Sliding Filter Bar**: Streamlined Shelf into a single-row header with a wider segmented filter bar (`All` / `Files` / `Links` / `Text`), smooth sliding indicator pill, and native drag-out / copy / OneDrive drop targets.
+- **Expanded Island, Larger Clock & Smooth Animations**: Increased expanded island dimensions (`374×173`), enlarged the compact pill clock (`16px`), added directional section-scroll and music track/transport animations, and centered Calendar month navigation & task pills.
+- **Settings, Notifications & Windows Share Fixes**: Fixed the blank white Settings window on Windows, improved Windows Share foreground activation on file drop, enlarged notification action hit targets (`Dismiss`/`Open`/`View`) and section dots, and expanded notification app/browser brand icons.
 
 ### Version 3.2.5 updates
 - Calendar month headings and date cells now share the same seven-column width, keeping every weekday aligned across the full month grid.
