@@ -118,16 +118,22 @@ export const MultiTaskSection: React.FC<MultiTaskSectionProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => onMediaCommand("PlayPause")}
-                  className="w-4.5 h-4.5 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-[9px] text-white cursor-pointer transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMediaCommand("PlayPause");
+                  }}
+                  className="w-[18px] h-[18px] rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-[9px] text-white cursor-pointer transition-colors"
                   title="Play / Pause"
                 >
                   {mediaSession?.playback_status === "playing" ? "⏸" : "▶"}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onMediaCommand("Next")}
-                  className="w-4.5 h-4.5 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-[9px] text-white/85 cursor-pointer transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMediaCommand("Next");
+                  }}
+                  className="w-[18px] h-[18px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-[9px] text-white/85 cursor-pointer transition-colors"
                   title="Next Track"
                 >
                   ⏭
@@ -215,7 +221,7 @@ export const MultiTaskSection: React.FC<MultiTaskSectionProps> = ({
                     if (isTimerPaused) onResumeTimer();
                     else onPauseTimer();
                   }}
-                  className="w-4.5 h-4.5 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center text-[9px] font-bold text-white cursor-pointer transition-colors"
+                  className="w-[18px] h-[18px] rounded bg-white/15 hover:bg-white/25 flex items-center justify-center text-[9px] font-bold text-white cursor-pointer transition-colors"
                   title={isTimerPaused ? "Resume Timer" : "Pause Timer"}
                 >
                   {isTimerPaused ? "▶" : "⏸"}
@@ -226,7 +232,7 @@ export const MultiTaskSection: React.FC<MultiTaskSectionProps> = ({
                     e.stopPropagation();
                     onStopTimer();
                   }}
-                  className="w-4.5 h-4.5 rounded bg-rose-500/20 hover:bg-rose-500/35 flex items-center justify-center text-[9px] font-bold text-rose-300 cursor-pointer transition-colors"
+                  className="w-[18px] h-[18px] rounded bg-rose-500/20 hover:bg-rose-500/35 flex items-center justify-center text-[9px] font-bold text-rose-300 cursor-pointer transition-colors"
                   title="Stop Timer"
                 >
                   ✕

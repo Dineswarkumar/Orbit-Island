@@ -32,6 +32,22 @@ body {
   letter-spacing: -0.01em;
 }
 
+button,
+[role="button"],
+[role="switch"],
+[role="tab"],
+[role="radio"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* ==========================================================================
    3D ORBITAL THEME ENGINE
    ========================================================================== */
@@ -219,15 +235,14 @@ body {
    3D STAGE, SCULPTED SHELL & GLASS MODES
    ========================================================================== */
 .orbit-stage-3d {
-  perspective: 950px;
-  perspective-origin: 50% 20%;
-  transform-style: preserve-3d;
+  /* Keep stage flat 2D so WebView2 hit-testing never misaligns child buttons */
+  transform-style: flat;
 }
 
 .orbit-shell-3d {
-  transform-style: preserve-3d;
+  transform-style: flat;
   transform-origin: 50% 0%;
-  will-change: width, height, transform, border-radius, box-shadow;
+  will-change: width, height, transform, border-radius;
   box-shadow:
     /* Outer 3D drop shadow within GDI margin */
     0 3px 9px -1px rgba(15, 23, 42, 0.38),
@@ -293,7 +308,7 @@ body {
     rgba(255, 255, 255, 0.05) 100%
   ));
   border-color: var(--island-border, rgba(255, 255, 255, 0.20));
-  transform: translate3d(0, -1px, 6px);
+  transform: translateY(-1px);
   box-shadow:
     0 6px 14px -2px rgba(0, 0, 0, 0.55),
     inset 0 1px 1px 0 var(--rim-highlight, rgba(255, 255, 255, 0.28)),
@@ -443,13 +458,13 @@ body {
     );
 }
 
-/* Clear Glass: neutral crystal, slightly denser frost, no colour cast. */
+/* Clear Glass: neutral crystal, denser frost, no colour cast. */
 .transparency-frosted.glass-tone-dark .orbit-glass-scrim {
   background:
     linear-gradient(
       180deg,
-      rgba(20, 26, 40, calc(0.08 + var(--glass-d, 0.8) * 0.22)) 0%,
-      rgba(12, 16, 28, calc(0.12 + var(--glass-d, 0.8) * 0.28)) 100%
+      rgba(26, 33, 52, calc(0.14 + var(--glass-d, 0.8) * 0.24)) 0%,
+      rgba(14, 18, 32, calc(0.18 + var(--glass-d, 0.8) * 0.30)) 100%
     );
 }
 
@@ -457,8 +472,8 @@ body {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, calc(0.16 + var(--glass-d, 0.8) * 0.25)) 0%,
-      rgba(244, 248, 255, calc(0.12 + var(--glass-d, 0.8) * 0.28)) 100%
+      rgba(255, 255, 255, calc(0.24 + var(--glass-d, 0.8) * 0.26)) 0%,
+      rgba(244, 248, 255, calc(0.18 + var(--glass-d, 0.8) * 0.28)) 100%
     );
 }
 
@@ -467,13 +482,13 @@ body {
   background:
     linear-gradient(
       155deg,
-      color-mix(in srgb, var(--theme-accent, #38bdf8) 34%, transparent) 0%,
-      color-mix(in srgb, var(--theme-accent-secondary, #2563eb) 20%, transparent) 100%
+      color-mix(in srgb, var(--theme-accent, #38bdf8) 46%, transparent) 0%,
+      color-mix(in srgb, var(--theme-accent-secondary, #2563eb) 28%, transparent) 100%
     ),
     linear-gradient(
       180deg,
-      rgba(10, 14, 26, calc(0.03 + var(--glass-d, 0.8) * 0.18)) 0%,
-      rgba(6, 9, 18, calc(0.05 + var(--glass-d, 0.8) * 0.24)) 100%
+      rgba(10, 14, 26, calc(0.05 + var(--glass-d, 0.8) * 0.20)) 0%,
+      rgba(6, 9, 18, calc(0.08 + var(--glass-d, 0.8) * 0.26)) 100%
     );
 }
 
@@ -481,13 +496,13 @@ body {
   background:
     linear-gradient(
       155deg,
-      color-mix(in srgb, var(--theme-accent, #2563eb) 26%, transparent) 0%,
-      color-mix(in srgb, var(--theme-accent-secondary, #4f46e5) 16%, transparent) 100%
+      color-mix(in srgb, var(--theme-accent, #2563eb) 34%, transparent) 0%,
+      color-mix(in srgb, var(--theme-accent-secondary, #4f46e5) 22%, transparent) 100%
     ),
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, calc(0.08 + var(--glass-d, 0.8) * 0.20)) 0%,
-      rgba(238, 245, 255, calc(0.06 + var(--glass-d, 0.8) * 0.23)) 100%
+      rgba(255, 255, 255, calc(0.10 + var(--glass-d, 0.8) * 0.20)) 0%,
+      rgba(238, 245, 255, calc(0.08 + var(--glass-d, 0.8) * 0.24)) 100%
     );
 }
 
@@ -1089,9 +1104,59 @@ body {
   border-radius: 6px;
 }
 
+@keyframes orbit-section-enter-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes orbit-section-enter-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes orbit-track-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.orbit-section-enter-down {
+  animation: orbit-section-enter-down 240ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.orbit-section-enter-up {
+  animation: orbit-section-enter-up 240ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.orbit-track-enter {
+  animation: orbit-track-enter 260ms cubic-bezier(0.22, 1.1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: var(--animation-reduced) !important;
+  }
+  .orbit-section-enter-down,
+  .orbit-section-enter-up,
+  .orbit-track-enter {
+    animation: none !important;
   }
   .orbit-shell-3d,
   .orbit-card-3d {

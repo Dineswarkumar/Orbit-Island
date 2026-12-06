@@ -79,10 +79,17 @@ export interface AppConfig {
   mediaShowCoverArt: boolean;
   mediaCompactMode: boolean;
   pinnedDestinations: PinnedDestination[];
+  topGapPx: number;
+  autoHideAtTop: boolean;
+  autoHideShowDelayMs: number;
+  autoHideDelaySec: number;
 }
 
 /** Normalize saved material + opacity combinations while retaining the opaque low-cost surface. */
 export function normalizeGlassPreset(config: AppConfig): AppConfig {
+  if (config.transparencyMode === "glass") {
+    return { ...config, transparencyMode: "glass", surfaceOpacity: 20 };
+  }
   if (config.transparencyMode === "smoked") {
     return { ...config, transparencyMode: "smoked", surfaceOpacity: 50 };
   }
@@ -141,6 +148,10 @@ export const DEFAULT_APP_CONFIG: Readonly<AppConfig> = {
   mediaShowCoverArt: true,
   mediaCompactMode: false,
   pinnedDestinations: [],
+  topGapPx: 10,
+  autoHideAtTop: false,
+  autoHideShowDelayMs: 150,
+  autoHideDelaySec: 3,
 };
 
 export function createDefaultAppConfig(): AppConfig {
@@ -198,6 +209,10 @@ export function mergeWithDefaultConfig(partial?: unknown): AppConfig {
     pinnedDestinations: Array.isArray(obj.pinnedDestinations)
       ? obj.pinnedDestinations.filter((item): item is PinnedDestination => Boolean(item && typeof item === "object" && typeof (item as PinnedDestination).id === "string" && typeof (item as PinnedDestination).name === "string" && typeof (item as PinnedDestination).url === "string" && (item as PinnedDestination).url.startsWith("https://"))).slice(0, 6)
       : base.pinnedDestinations,
+    topGapPx: typeof obj.topGapPx === "number" ? Math.max(1, Math.min(15, Math.round(obj.topGapPx))) : base.topGapPx,
+    autoHideAtTop: typeof obj.autoHideAtTop === "boolean" ? obj.autoHideAtTop : base.autoHideAtTop,
+    autoHideShowDelayMs: typeof obj.autoHideShowDelayMs === "number" ? Math.max(0, Math.min(1500, Math.round(obj.autoHideShowDelayMs))) : base.autoHideShowDelayMs,
+    autoHideDelaySec: typeof obj.autoHideDelaySec === "number" ? Math.max(1, Math.min(30, Math.round(obj.autoHideDelaySec))) : base.autoHideDelaySec,
   };
 }
 

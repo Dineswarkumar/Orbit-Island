@@ -1,5 +1,6 @@
 pub mod config;
 pub mod db;
+pub mod drag_out;
 pub mod hardware;
 pub mod loopback;
 pub mod logger;

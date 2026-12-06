@@ -102,8 +102,8 @@ export function estimateCompactWidth({
     return hasPrivacyLight ? 178 + (hasBothPrivacyLights ? 18 : 0) : 164;
   }
 
-  // Base clock width: 12h clock with AM/PM ~ 56px, 24h clock ~ 42px
-  let contentWidth = timeDisplay.ampm ? 56 : 42;
+  // Base clock width: 12h clock with AM/PM ~ 70px, 24h clock ~ 56px (for 16px compact clock)
+  let contentWidth = timeDisplay.ampm ? 70 : 56;
 
   // Add right slot
   if (isDownloading || isUploading) {
@@ -161,6 +161,7 @@ export const IslandApp: React.FC = () => {
   const [dropMessage, setDropMessage] = useState<string | null>(null);
   const [dropError, setDropError] = useState(false);
   const [dropBusy, setDropBusy] = useState(false);
+  const [webDropSummary, setWebDropSummary] = useState<string | null>(null);
   const dropTargetRef = useRef<FileDropAction>("shelf");
   const dropTrayOpenRef = useRef(false);
   const dropCountRef = useRef(0);
@@ -174,6 +175,7 @@ export const IslandApp: React.FC = () => {
   const [isClosing, setIsClosing] = useState(false);
   const [measuredCompactWidth, setMeasuredCompactWidth] = useState<number | null>(null);
   const [activeSection, setActiveSection] = useState(0);
+  const sectionNavDirRef = useRef<1 | -1>(1);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [liveBackdropUrl, setLiveBackdropUrl] = useState<string | null>(null);
@@ -253,8 +255,14 @@ export const IslandApp: React.FC = () => {
   const prevCallActivityRef = useRef<boolean | null>(null);
   const pointerInsideRef = useRef(false);
   const privacyTestUntilRef = useRef(0);
+  const [isAutoHidden, setIsAutoHidden] = useState(false);
+  const isAutoHiddenRef = useRef(false);
+  isAutoHiddenRef.current = isAutoHidden;
+  const autoHideShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoHideRetractTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoHideExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nativeStateRef = useRef<
-    "compact" | "compact_dual" | "notification" | "notification_hover" | "expanded" | "drag_targets" | "suppressed"
+    "autohide_line" | "compact" | "compact_dual" | "notification" | "notification_hover" | "expanded" | "drag_targets" | "suppressed"
   >("compact");
 
   // 2-second compact utility alert state
@@ -650,6 +658,7 @@ export const IslandApp: React.FC = () => {
   // clipped); shrink after the CSS width transition so the shrinking capsule isn't cut mid-animation.
   const lastRegionWidthRef = useRef(0);
   useEffect(() => {
+    if (isAutoHidden) return;
     setCompactWidthHint(compactPillWidth);
     if (dropTrayOpen || dropTrayOpenRef.current || dropBusyRef.current) return;
     const ns = nativeStateRef.current;
@@ -666,7 +675,7 @@ export const IslandApp: React.FC = () => {
     }
     const t = setTimeout(apply, 340);
     return () => clearTimeout(t);
-  }, [compactPillWidth, isExpanded, transientNotif, utilityAlert?.kind]);
+  }, [compactPillWidth, isExpanded, transientNotif, utilityAlert?.kind, isAutoHidden]);
 
   const [isPinnedExpanded, setIsPinnedExpanded] = useState(false);
   const isPinnedExpandedRef = useRef(false);
@@ -880,8 +889,9 @@ export const IslandApp: React.FC = () => {
 
     let active = true;
     let closeTimer: ReturnType<typeof setTimeout> | null = null;
-    const openTray = (paths: string[]) => {
+    const openTray = (paths: string[], summary: string | null = null) => {
       dragPathsRef.current = paths;
+      setWebDropSummary(summary);
       if (closeTimer) {
         clearTimeout(closeTimer);
         closeTimer = null;
@@ -918,6 +928,67 @@ export const IslandApp: React.FC = () => {
       pointerInsideRef.current = true;
       nativeStateRef.current = "drag_targets";
       ipc.setIslandState("drag_targets").catch((error) => console.error("Could not open file drop tray:", error));
+    };
+
+    const closeTrayDelayed = (delayMs: number) => {
+      closeTimer = setTimeout(() => {
+        if (!active) return;
+        dropTrayOpenRef.current = false;
+        setDropTrayOpen(false);
+        setWebDropSummary(null);
+        pointerInsideRef.current = false;
+        nativeStateRef.current = "compact";
+        ipc.setIslandState("compact").catch(() => {});
+      }, delayMs);
+    };
+
+    const openShelfAfterDrop = () => {
+      if (!active) return;
+      setActiveSection(0);
+      setShowFileShelf(true);
+      setIsClosing(false);
+      setIsExpanded(true);
+      dropTrayOpenRef.current = false;
+      setDropTrayOpen(false);
+      setWebDropSummary(null);
+      pointerInsideRef.current = true;
+      nativeStateRef.current = "expanded";
+      ipc.setIslandState("expanded").catch((error) => console.error("Could not show Shelf after drop:", error));
+    };
+
+    const saveSnippetToShelf = (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      try {
+        const existing = JSON.parse(localStorage.getItem("orbit_shelf_snippets") || "[]");
+        const list = Array.isArray(existing) ? existing : [];
+        const next = [
+          { id: crypto.randomUUID(), text: trimmed, keepAfterRestart: true, savedAt: Date.now() },
+          ...list.filter((item: { text?: string }) => item?.text !== trimmed),
+        ];
+        localStorage.setItem("orbit_shelf_snippets", JSON.stringify(next));
+        window.dispatchEvent(new Event("orbit-shelf-snippets-updated"));
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
+    const updateHoveredDropTarget = (cssX: number, cssY: number) => {
+      const hovered = document.elementFromPoint(cssX, cssY)?.closest<HTMLElement>("[data-orbit-drop-action]");
+      const action = hovered?.dataset.orbitDropAction as FileDropAction | undefined;
+      if (action && action !== dropTargetRef.current) {
+        dropTargetRef.current = action;
+        setDropTarget(action);
+      }
+      const scrollArea = dropScrollRef.current;
+      if (scrollArea) {
+        const bounds = scrollArea.getBoundingClientRect();
+        if (cssX > bounds.left - 36 && cssX < bounds.right + 36 && cssY > bounds.top - 8 && cssY < bounds.bottom + 8) {
+          const edge = Math.min(48, bounds.width * 0.16);
+          if (cssX < bounds.left + edge) scrollArea.scrollLeft = Math.max(0, scrollArea.scrollLeft - 14);
+          else if (cssX > bounds.right - edge) scrollArea.scrollLeft += 14;
+        }
+      }
     };
 
     const unlistenEnter = listen<{ paths: string[]; position: { x: number; y: number } }>(
@@ -1010,6 +1081,22 @@ export const IslandApp: React.FC = () => {
       setDropMessage("Working on your files…");
       const action = dropTargetRef.current;
       try {
+        if (action === "copy") {
+          const count = await ipc.copyFilesToClipboard(paths);
+          if (!active) return;
+          setDropMessage(`Copied ${count} ${count === 1 ? "file" : "files"} · press Ctrl+V in WhatsApp or any app`);
+          setDropError(false);
+          closeTrayDelayed(1300);
+          return;
+        }
+        if (action === "onedrive") {
+          const msg = await ipc.sendFilesToOneDrive(paths);
+          if (!active) return;
+          setDropMessage(msg);
+          setDropError(false);
+          closeTrayDelayed(1400);
+          return;
+        }
         if (action === "share") {
           const now = Date.now();
           if (now - lastShareLaunchAtRef.current < 1500) {
@@ -1022,14 +1109,7 @@ export const IslandApp: React.FC = () => {
           if (!active) return;
           setDropMessage("Windows Share opened · choose an app and recipient");
           setDropError(false);
-          closeTimer = setTimeout(() => {
-            if (!active) return;
-            dropTrayOpenRef.current = false;
-            setDropTrayOpen(false);
-            pointerInsideRef.current = false;
-            nativeStateRef.current = "compact";
-            ipc.setIslandState("compact").catch(() => {});
-          }, 1400);
+          closeTrayDelayed(450);
           return;
         }
         // This listener is installed when drag-and-drop is enabled. Read the current pins
@@ -1038,7 +1118,9 @@ export const IslandApp: React.FC = () => {
         const pinnedDestination = action.startsWith("website:")
           ? pinnedDestinations.find((destination) => `website:${destination.id}` === action)
           : undefined;
-        const backendAction = pinnedDestination ? "shelf" : action as Exclude<FileDropAction, `website:${string}` | "share">;
+        const backendAction = pinnedDestination
+          ? "shelf"
+          : (action as Exclude<FileDropAction, `website:${string}` | "share" | "copy" | "onedrive">);
         const results = await ipc.handleFileDrop(paths, backendAction);
         let destinationMessage: string | null = null;
         let destinationError = false;
@@ -1063,57 +1145,296 @@ export const IslandApp: React.FC = () => {
           const current = await ipc.getShelfItems();
           if (!active) return;
           setShelfItems(current);
-          const openShelf = () => {
-            if (!active) return;
-            setActiveSection(0);
-            setShowFileShelf(true);
-            setIsClosing(false);
-            setIsExpanded(true);
-            dropTrayOpenRef.current = false;
-            setDropTrayOpen(false);
-            pointerInsideRef.current = true;
-            nativeStateRef.current = "expanded";
-            ipc.setIslandState("expanded").catch((error) => console.error("Could not show Shelf after drop:", error));
-          };
-          if (failures.length) closeTimer = setTimeout(openShelf, 3200);
-          else openShelf();
+          if (failures.length) closeTimer = setTimeout(openShelfAfterDrop, 3200);
+          else openShelfAfterDrop();
         } else {
-          closeTimer = setTimeout(() => {
-            if (!active) return;
-            dropTrayOpenRef.current = false;
-            setDropTrayOpen(false);
-            pointerInsideRef.current = false;
-            nativeStateRef.current = "compact";
-            ipc.setIslandState("compact").catch(() => {});
-          }, failures.length ? 3200 : 900);
+          closeTrayDelayed(failures.length ? 3200 : 900);
         }
       } catch (error) {
         console.error("File drop failed:", error);
         setDropMessage(String(error));
         setDropError(true);
-        closeTimer = setTimeout(() => {
-          if (!active) return;
-          dropTrayOpenRef.current = false;
-          setDropTrayOpen(false);
-          pointerInsideRef.current = false;
-          nativeStateRef.current = "compact";
-          ipc.setIslandState("compact").catch(() => {});
-        }, 3200);
+        closeTrayDelayed(3200);
       } finally {
         dropBusyRef.current = false;
         setDropBusy(false);
       }
     });
 
+    // Browser drag detection (links, images, direct videos, selected text dragged from Chrome/Edge/Firefox)
+    const extractWebDropPayload = (dt: DataTransfer | null): { kind: "image" | "video" | "link" | "text"; value: string } | null => {
+      if (!dt) return null;
+      const html = dt.getData("text/html") || "";
+      const imgMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+      if (imgMatch?.[1] && /^https?:\/\//i.test(imgMatch[1])) {
+        return { kind: "image", value: imgMatch[1] };
+      }
+      const videoMatch = html.match(/<video[^>]+src=["']([^"']+)["']/i) || html.match(/<source[^>]+src=["']([^"']+)["']/i);
+      if (videoMatch?.[1] && /^https?:\/\//i.test(videoMatch[1])) {
+        return { kind: "video", value: videoMatch[1] };
+      }
+      const uriList = (dt.getData("text/uri-list") || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line && !line.startsWith("#"));
+      if (uriList && /^https?:\/\//i.test(uriList)) {
+        const lowerPath = uriList.split("?")[0].toLowerCase();
+        if (/\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(lowerPath)) {
+          return { kind: "image", value: uriList };
+        }
+        if (/\.(mp4|webm|mov|m4v)$/.test(lowerPath)) {
+          return { kind: "video", value: uriList };
+        }
+        return { kind: "link", value: uriList };
+      }
+      const plain = (dt.getData("text/plain") || "").trim();
+      if (plain) {
+        if (/^https?:\/\/\S+$/i.test(plain)) {
+          return { kind: "link", value: plain };
+        }
+        return { kind: "text", value: plain };
+      }
+      return null;
+    };
+
+    const hasWebPayloadTypes = (dt: DataTransfer | null): boolean => {
+      if (!dt?.types) return false;
+      const types = Array.from(dt.types);
+      return (
+        !types.includes("Files") &&
+        (types.includes("text/uri-list") || types.includes("text/html") || types.includes("text/plain"))
+      );
+    };
+
+    const handleDomDragEnter = (e: DragEvent) => {
+      if (!active || dropBusyRef.current || !hasWebPayloadTypes(e.dataTransfer)) return;
+      e.preventDefault();
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      if (!dropTrayOpenRef.current) {
+        openTray([], "Web link · image · text");
+      }
+    };
+
+    const handleDomDragOver = (e: DragEvent) => {
+      if (!active || dropBusyRef.current || !hasWebPayloadTypes(e.dataTransfer)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      if (!dropTrayOpenRef.current) {
+        openTray([], "Web link · image · text");
+      }
+      updateHoveredDropTarget(e.clientX, e.clientY);
+    };
+
+    const handleDomDragLeave = (e: DragEvent) => {
+      if (!active || !dropTrayOpenRef.current || dragPathsRef.current.length > 0) return;
+      if (e.relatedTarget !== null) return;
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (!dropBusyRef.current && dragPathsRef.current.length === 0) {
+          dropTrayOpenRef.current = false;
+          setDropTrayOpen(false);
+          setWebDropSummary(null);
+          pointerInsideRef.current = false;
+          nativeStateRef.current = "compact";
+          ipc.setIslandState("compact").catch(() => {});
+        }
+      }, 160);
+    };
+
+    const executeWebDropPayload = async (payload: {
+      kind: "image" | "video" | "link" | "text";
+      value: string;
+    }) => {
+      const action = dropTargetRef.current;
+      dropBusyRef.current = true;
+      setDropBusy(true);
+      setDropMessage(
+        payload.kind === "image" || payload.kind === "video"
+          ? "Saving web media…"
+          : "Saving to Shelf…"
+      );
+      try {
+        if (payload.kind === "image" || payload.kind === "video") {
+          const item = await ipc.saveDroppedWebAsset(payload.value, payload.kind);
+          if (!active) return;
+          if (action === "copy") {
+            await ipc.copyFilesToClipboard([item.filePath]);
+            setDropMessage("Saved & copied media · press Ctrl+V in any app");
+            setDropError(false);
+            const current = await ipc.getShelfItems();
+            if (active) setShelfItems(current);
+            closeTrayDelayed(1400);
+          } else if (action === "onedrive") {
+            const msg = await ipc.sendFilesToOneDrive([item.filePath]);
+            setDropMessage(msg);
+            setDropError(false);
+            const current = await ipc.getShelfItems();
+            if (active) setShelfItems(current);
+            closeTrayDelayed(1400);
+          } else if (action === "share") {
+            await ipc.shareFiles([item.filePath]);
+            setDropMessage("Windows Share opened");
+            setDropError(false);
+            const current = await ipc.getShelfItems();
+            if (active) setShelfItems(current);
+            closeTrayDelayed(450);
+          } else {
+            const current = await ipc.getShelfItems();
+            if (!active) return;
+            setShelfItems(current);
+            setDropMessage(`Saved ${item.displayName} to Shelf`);
+            setDropError(false);
+            openShelfAfterDrop();
+          }
+        } else if (action === "copy") {
+          await navigator.clipboard.writeText(payload.value);
+          setDropMessage(`Copied ${payload.kind} to clipboard`);
+          setDropError(false);
+          closeTrayDelayed(1200);
+        } else {
+          saveSnippetToShelf(payload.value);
+          setDropMessage(payload.kind === "link" ? "Saved link to Shelf" : "Saved text to Shelf");
+          setDropError(false);
+          openShelfAfterDrop();
+        }
+      } catch (error) {
+        setDropMessage(String(error));
+        setDropError(true);
+        closeTrayDelayed(2800);
+      } finally {
+        dropBusyRef.current = false;
+        setDropBusy(false);
+      }
+    };
+
+    const handleDomDrop = async (e: DragEvent) => {
+      if (!active || dropBusyRef.current || !hasWebPayloadTypes(e.dataTransfer)) return;
+      e.preventDefault();
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      updateHoveredDropTarget(e.clientX, e.clientY);
+      const payload = extractWebDropPayload(e.dataTransfer);
+      if (!payload) {
+        closeTrayDelayed(250);
+        return;
+      }
+      await executeWebDropPayload(payload);
+    };
+
+    const unlistenWebEnter = listen<{
+      kind: "image" | "video" | "link" | "text";
+      value: string;
+      position: { x: number; y: number };
+    }>("orbit://web-drag-enter", (event) => {
+      if (!active || dropBusyRef.current || !event.payload?.value) return;
+      const summary =
+        event.payload.kind === "image"
+          ? "Web image · save or copy"
+          : event.payload.kind === "video"
+          ? "Web video · save or copy"
+          : event.payload.kind === "link"
+          ? "Web link · save to Shelf or copy"
+          : "Web text · save to Shelf or copy";
+      openTray([], summary);
+    });
+
+    const unlistenWebOver = listen<{ position: { x: number; y: number } }>(
+      "orbit://web-drag-over",
+      (event) => {
+        if (!active || dropBusyRef.current) return;
+        if (closeTimer !== null) {
+          window.clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+        if (!dropTrayOpenRef.current) {
+          openTray([], "Web link · image · text");
+        }
+        pendingDragPositionRef.current = event.payload?.position ?? null;
+        if (dragFrameRef.current !== null) return;
+        dragFrameRef.current = requestAnimationFrame(() => {
+          dragFrameRef.current = null;
+          const pos = pendingDragPositionRef.current;
+          if (!pos) return;
+          const scale = dragScaleRef.current || window.devicePixelRatio || 1;
+          updateHoveredDropTarget(pos.x / scale, pos.y / scale);
+        });
+      }
+    );
+
+    const unlistenWebLeave = listen("orbit://web-drag-leave", () => {
+      if (!active || !dropTrayOpenRef.current || dragPathsRef.current.length > 0) return;
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (!dropBusyRef.current && dragPathsRef.current.length === 0) {
+          dropTrayOpenRef.current = false;
+          setDropTrayOpen(false);
+          setWebDropSummary(null);
+          pointerInsideRef.current = false;
+          nativeStateRef.current = "compact";
+          ipc.setIslandState("compact").catch(() => {});
+        }
+      }, 160);
+    });
+
+    const unlistenWebDrop = listen<{
+      kind: "image" | "video" | "link" | "text";
+      value: string;
+      position?: { x: number; y: number };
+    }>("orbit://web-drag-drop", async (event) => {
+      if (!active || dropBusyRef.current || !event.payload?.value) return;
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      if (dragFrameRef.current !== null) {
+        cancelAnimationFrame(dragFrameRef.current);
+        dragFrameRef.current = null;
+      }
+      const dropPos = event.payload?.position ?? pendingDragPositionRef.current;
+      if (dropPos && dropTrayOpenRef.current) {
+        const scale = dragScaleRef.current || window.devicePixelRatio || 1;
+        updateHoveredDropTarget(dropPos.x / scale, dropPos.y / scale);
+      }
+      if (!dropTrayOpenRef.current) {
+        openTray([], "Web link · image · text");
+      }
+      await executeWebDropPayload({
+        kind: event.payload.kind,
+        value: event.payload.value,
+      });
+    });
+
+    window.addEventListener("dragenter", handleDomDragEnter);
+    window.addEventListener("dragover", handleDomDragOver);
+    window.addEventListener("dragleave", handleDomDragLeave);
+    window.addEventListener("drop", handleDomDrop);
+
     return () => {
       active = false;
       if (closeTimer) clearTimeout(closeTimer);
       if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current);
       dragFrameRef.current = null;
+      window.removeEventListener("dragenter", handleDomDragEnter);
+      window.removeEventListener("dragover", handleDomDragOver);
+      window.removeEventListener("dragleave", handleDomDragLeave);
+      window.removeEventListener("drop", handleDomDrop);
       unlistenEnter.then((unlisten) => unlisten());
       unlistenOver.then((unlisten) => unlisten());
       unlistenLeave.then((unlisten) => unlisten());
       unlistenDrop.then((unlisten) => unlisten());
+      unlistenWebEnter.then((unlisten) => unlisten());
+      unlistenWebOver.then((unlisten) => unlisten());
+      unlistenWebLeave.then((unlisten) => unlisten());
+      unlistenWebDrop.then((unlisten) => unlisten());
     };
   }, [config.dragDropEnabled]);
 
@@ -1840,6 +2161,60 @@ export const IslandApp: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
+  const isTextInputFocused = () => {
+    const el = document.activeElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    return (
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      (el as HTMLElement).isContentEditable
+    );
+  };
+
+  // Prevent WebView2 / Chromium from auto-scrolling ancestor containers when an <input>
+  // inside Calendar or Shelf receives focus (which caused the expanded panel to clip/shift blank).
+  useEffect(() => {
+    const resetElementScroll = (el: EventTarget | null) => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      if (islandRef.current) {
+        if (islandRef.current.scrollTop !== 0) islandRef.current.scrollTop = 0;
+        if (islandRef.current.scrollLeft !== 0) islandRef.current.scrollLeft = 0;
+        const parent = islandRef.current.parentElement;
+        if (parent) {
+          if (parent.scrollTop !== 0) parent.scrollTop = 0;
+          if (parent.scrollLeft !== 0) parent.scrollLeft = 0;
+        }
+      }
+      if (el instanceof HTMLElement && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") {
+        const style = window.getComputedStyle(el);
+        const isScrollableList =
+          style.overflowY === "auto" ||
+          style.overflowY === "scroll" ||
+          style.overflowX === "auto" ||
+          style.overflowX === "scroll";
+        if (!isScrollableList) {
+          if (el.scrollTop !== 0) el.scrollTop = 0;
+          if (el.scrollLeft !== 0) el.scrollLeft = 0;
+        }
+      }
+    };
+    const handleScrollCapture = (e: Event) => resetElementScroll(e.target);
+    const handleFocusInCapture = (e: FocusEvent) => {
+      resetElementScroll(e.target);
+      requestAnimationFrame(() => resetElementScroll(e.target));
+    };
+    window.addEventListener("focusin", handleFocusInCapture, true);
+    window.addEventListener("scroll", handleScrollCapture, true);
+    return () => {
+      window.removeEventListener("focusin", handleFocusInCapture, true);
+      window.removeEventListener("scroll", handleScrollCapture, true);
+    };
+  }, []);
+
   // Completion-driven native collapse finalizer
   const finalizeNativeCollapse = async (transitionId: number) => {
     if (dropTrayOpenRef.current || dropBusyRef.current) {
@@ -1850,7 +2225,7 @@ export const IslandApp: React.FC = () => {
       return;
     }
 
-    if (contextMenuOpenRef.current) {
+    if (contextMenuOpenRef.current || isTextInputFocused()) {
       return;
     }
 
@@ -1910,7 +2285,7 @@ export const IslandApp: React.FC = () => {
       return;
     }
 
-    if (contextMenuOpenRef.current) {
+    if (contextMenuOpenRef.current || isTextInputFocused()) {
       return;
     }
 
@@ -1963,6 +2338,59 @@ export const IslandApp: React.FC = () => {
     if (autoExpandTimerRef.current) {
       clearTimeout(autoExpandTimerRef.current);
       autoExpandTimerRef.current = null;
+    }
+    if (autoHideRetractTimerRef.current) {
+      clearTimeout(autoHideRetractTimerRef.current);
+      autoHideRetractTimerRef.current = null;
+    }
+    if (autoHideExpandTimerRef.current) {
+      clearTimeout(autoHideExpandTimerRef.current);
+      autoHideExpandTimerRef.current = null;
+    }
+
+    // If auto-hidden as a top line, wake up into the compact pill after the configured hover delay,
+    // then transition smoothly into normal hover expansion if the user keeps hovering.
+    if (isAutoHiddenRef.current && !isExpandedRef.current && !transientNotifRef.current) {
+      if (autoHideShowTimerRef.current) {
+        clearTimeout(autoHideShowTimerRef.current);
+      }
+      const wakeDelayMs = Math.max(0, configRef.current.autoHideShowDelayMs ?? 150);
+      autoHideShowTimerRef.current = setTimeout(() => {
+        autoHideShowTimerRef.current = null;
+        if (!pointerInsideRef.current || isExpandedRef.current || dropTrayOpenRef.current) {
+          return;
+        }
+        isAutoHiddenRef.current = false;
+        setIsAutoHidden(false);
+        const pillState = isDualCompactRef.current ? "compact_dual" : "compact";
+        nativeStateRef.current = pillState;
+        ipc.setIslandState(pillState).catch(() => {});
+
+        const isInteractiveCompact =
+          timerRemainingSecs > 0 ||
+          callDurationSecs !== null ||
+          Boolean(privacyState?.cameraActive || privacyState?.microphoneActive);
+        if (configRef.current.expandTrigger !== "click" && !isInteractiveCompact) {
+          autoHideExpandTimerRef.current = setTimeout(() => {
+            autoHideExpandTimerRef.current = null;
+            if (
+              pointerInsideRef.current &&
+              !isAutoHiddenRef.current &&
+              !dropTrayOpenRef.current &&
+              !transientNotifRef.current &&
+              utilityAlertRef.current?.kind !== "timer_done"
+            ) {
+              setIsClosing(false);
+              setIsExpanded(true);
+              if (nativeStateRef.current !== "expanded") {
+                nativeStateRef.current = "expanded";
+                ipc.setIslandState("expanded").catch(() => {});
+              }
+            }
+          }, 420);
+        }
+      }, wakeDelayMs);
+      return;
     }
 
     // Hotfix 1: If transient notification preview is active, hover semi-expands the notification pill itself
@@ -2037,6 +2465,21 @@ export const IslandApp: React.FC = () => {
 
     pointerInsideRef.current = false;
     reset3DTilt();
+
+    if (autoHideShowTimerRef.current) {
+      clearTimeout(autoHideShowTimerRef.current);
+      autoHideShowTimerRef.current = null;
+    }
+    if (autoHideExpandTimerRef.current) {
+      clearTimeout(autoHideExpandTimerRef.current);
+      autoHideExpandTimerRef.current = null;
+    }
+
+    // Keep the island open while typing in a Calendar/Shelf input,
+    // but record pointerInsideRef = false so onBlurCapture can collapse afterward.
+    if (isTextInputFocused()) {
+      return;
+    }
 
     // Hotfix 1: Grace period before collapsing hovered notification so moving cursor to bottom buttons never flickers
     if (transientNotifRef.current && !isExpandedRef.current) {
@@ -2173,9 +2616,20 @@ export const IslandApp: React.FC = () => {
     }
   };
 
-  // Clamped 3D drum scroll handler between 0 (Home), 1 (Calendar), and 2 (Hardware Monitor)
+  // Section scroll handler between Home, Calendar, and Hardware Monitor
   const handleWheel = (e: React.WheelEvent) => {
-    if (!isExpanded) return;
+    if (!isExpanded || showFileShelf || isTextInputFocused()) return;
+    // Do not hijack wheel scrolling when the pointer is over an inner scrollable list (e.g. Calendar tasks)
+    let node = e.target as HTMLElement | null;
+    while (node && node !== islandRef.current) {
+      if (node.scrollHeight > node.clientHeight + 2) {
+        const overflowY = window.getComputedStyle(node).overflowY;
+        if (overflowY === "auto" || overflowY === "scroll") {
+          return;
+        }
+      }
+      node = node.parentElement;
+    }
     const now = Date.now();
     if (now - lastScrollTimeRef.current < 210) return;
     if (Math.abs(e.deltaY) < 10) return;
@@ -2183,6 +2637,7 @@ export const IslandApp: React.FC = () => {
     if (e.deltaY > 0) {
       setActiveSection((prev) => {
         if (prev < dynamicSections.length - 1) {
+          sectionNavDirRef.current = 1;
           lastScrollTimeRef.current = now;
           return prev + 1;
         }
@@ -2191,6 +2646,7 @@ export const IslandApp: React.FC = () => {
     } else if (e.deltaY < 0) {
       setActiveSection((prev) => {
         if (prev > 0) {
+          sectionNavDirRef.current = -1;
           lastScrollTimeRef.current = now;
           return prev - 1;
         }
@@ -2682,11 +3138,15 @@ export const IslandApp: React.FC = () => {
   // Live Optical Desktop Backdrop (fetches screen capture from Rust backend)
   useEffect(() => {
     if (effectiveTransparencyMode === "solid" || isReducedEffects || isMediaBackdropActive) {
+      setLiveBackdropUrl(null);
       return;
     }
 
     let isMounted = true;
+    const isActiveShell = isExpanded || Boolean(transientNotif) || dropTrayOpen;
+
     const fetchBackdrop = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await invoke<{ dataUrl: string; avgLuminance: number } | null>("get_live_backdrop");
         if (isMounted && res?.dataUrl) {
@@ -2698,10 +3158,8 @@ export const IslandApp: React.FC = () => {
       }
     };
 
-    fetchBackdrop();
-    // Keep desktop changes responsive after an app closes without continuously pushing
-    // large screen-capture payloads through the webview.
-    const intervalTime = isExpanded || transientNotif ? 900 : 1100;
+    void fetchBackdrop();
+    const intervalTime = isActiveShell ? 500 : 800;
     const timer = setInterval(fetchBackdrop, intervalTime);
     return () => {
       isMounted = false;
@@ -2713,31 +3171,151 @@ export const IslandApp: React.FC = () => {
     isMediaBackdropActive,
     isExpanded,
     transientNotif,
+    dropTrayOpen,
     config.position,
   ]);
+
+  // Auto-hide at top state machine: when enabled and idle, retract into a subtle top bar after autoHideDelaySec.
+  const isUtilityAlertBlockingAutoHide = utilityAlert?.kind === "timer_done";
+  useEffect(() => {
+    if (autoHideRetractTimerRef.current) {
+      clearTimeout(autoHideRetractTimerRef.current);
+      autoHideRetractTimerRef.current = null;
+    }
+
+    const canAutoHideNow =
+      Boolean(config.autoHideAtTop) &&
+      !isExpanded &&
+      !transientNotif &&
+      !dropTrayOpen &&
+      !showOnboarding &&
+      !isUtilityAlertBlockingAutoHide &&
+      !isMeetingSuppressed &&
+      !contextMenuOpenRef.current &&
+      !isPinnedExpandedRef.current;
+
+    if (!canAutoHideNow) {
+      if (autoHideShowTimerRef.current) {
+        clearTimeout(autoHideShowTimerRef.current);
+        autoHideShowTimerRef.current = null;
+      }
+      if (autoHideExpandTimerRef.current) {
+        clearTimeout(autoHideExpandTimerRef.current);
+        autoHideExpandTimerRef.current = null;
+      }
+      if (isAutoHiddenRef.current) {
+        isAutoHiddenRef.current = false;
+        setIsAutoHidden(false);
+        if (!isExpanded && !transientNotif && !dropTrayOpen && !isMeetingSuppressed && !isUtilityAlertBlockingAutoHide) {
+          const pillState = isDualCompactRef.current ? "compact_dual" : "compact";
+          nativeStateRef.current = pillState;
+          ipc.setIslandState(pillState).catch(() => {});
+        }
+      }
+      return;
+    }
+
+    if (pointerInsideRef.current || isAutoHiddenRef.current) {
+      return;
+    }
+
+    const hideDelayMs = Math.max(1, config.autoHideDelaySec ?? 3) * 1000;
+    autoHideRetractTimerRef.current = setTimeout(() => {
+      autoHideRetractTimerRef.current = null;
+      if (
+        !configRef.current.autoHideAtTop ||
+        pointerInsideRef.current ||
+        isExpandedRef.current ||
+        transientNotifRef.current ||
+        dropTrayOpenRef.current ||
+        showOnboardingRef.current ||
+        contextMenuOpenRef.current ||
+        isPinnedExpandedRef.current ||
+        utilityAlertRef.current?.kind === "timer_done"
+      ) {
+        return;
+      }
+      isAutoHiddenRef.current = true;
+      setIsAutoHidden(true);
+      nativeStateRef.current = "autohide_line";
+      ipc.setIslandState("autohide_line").catch(() => {});
+    }, hideDelayMs);
+
+    return () => {
+      if (autoHideRetractTimerRef.current) {
+        clearTimeout(autoHideRetractTimerRef.current);
+        autoHideRetractTimerRef.current = null;
+      }
+    };
+  }, [
+    config.autoHideAtTop,
+    config.autoHideDelaySec,
+    isExpanded,
+    transientNotif,
+    dropTrayOpen,
+    showOnboarding,
+    isUtilityAlertBlockingAutoHide,
+    isMeetingSuppressed,
+    isAutoHidden,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (autoHideShowTimerRef.current) clearTimeout(autoHideShowTimerRef.current);
+      if (autoHideRetractTimerRef.current) clearTimeout(autoHideRetractTimerRef.current);
+      if (autoHideExpandTimerRef.current) clearTimeout(autoHideExpandTimerRef.current);
+    };
+  }, []);
+
+  // Keep native GDI hit region synchronized with hovered notification state
+  // so bottom Open / View / Dismiss buttons are 100% clickable even if hover
+  // was triggered via onMouseMove or while cursor was already inside the pill.
+  useEffect(() => {
+    if (isExpanded || dropTrayOpen || !transientNotif || !config.notificationsEnabled) {
+      return;
+    }
+    if (isNotifHovered) {
+      pauseNotificationExpiry();
+      if (nativeStateRef.current !== "notification_hover") {
+        nativeStateRef.current = "notification_hover";
+        ipc.setIslandState("notification_hover").catch(() => {});
+      }
+    }
+  }, [isNotifHovered, isExpanded, dropTrayOpen, transientNotif, config.notificationsEnabled, pauseNotificationExpiry]);
+
+  const isShowingAutoHideLine =
+    isAutoHidden &&
+    !isExpanded &&
+    !dropTrayOpen &&
+    !transientNotif &&
+    utilityAlert?.kind !== "timer_done";
 
   const currentShellWidth = dropTrayOpen
     ? 760
     : isExpanded
-    ? 356
+    ? 374
     : transientNotif
     ? isNotifHovered
       ? 368
       : 316
     : utilityAlert?.kind === "timer_done"
     ? 316
+    : isShowingAutoHideLine
+    ? 96
     : compactPillWidth;
 
   const currentShellHeight = dropTrayOpen
     ? 156
     : isExpanded
-    ? 168
+    ? 173
     : transientNotif
     ? isNotifHovered
       ? 112
       : 56
     : utilityAlert?.kind === "timer_done"
     ? 56
+    : isShowingAutoHideLine
+    ? 5
     : 40;
 
   const isGlassMode =
@@ -2755,13 +3333,55 @@ export const IslandApp: React.FC = () => {
     <div
       onContextMenu={handleContextMenu}
       onWheel={handleWheel}
-      className={`island-container orbit-stage-3d w-full h-full flex items-start ${config.position === "top-left" ? "justify-start" : config.position === "top-right" ? "justify-end" : "justify-center"} pt-[3px] overflow-hidden select-none relative bg-transparent font-sans theme-${resolvedThemeId} orbit-font-${config.fontFamily || "inter"}`}
+      onMouseLeave={() => {
+        if (!isExpandedRef.current && pointerInsideRef.current && !isNotifHoveredRef.current && !dropTrayOpenRef.current) {
+          handleMouseLeave();
+        }
+      }}
+      className={`island-container orbit-stage-3d w-full h-full flex items-start ${config.position === "top-left" ? "justify-start" : config.position === "top-right" ? "justify-end" : "justify-center"} pt-[3px] overflow-clip select-none relative bg-transparent font-sans theme-${resolvedThemeId} orbit-font-${config.fontFamily || "inter"}`}
     >
+      <div
+        onMouseEnter={isShowingAutoHideLine ? handleMouseEnter : undefined}
+        onMouseLeave={isShowingAutoHideLine ? handleMouseLeave : undefined}
+        className={isShowingAutoHideLine ? "w-[124px] h-[16px] flex items-start justify-center cursor-pointer" : "contents"}
+      >
       {/* Primary 3D Sculpted Island Shell */}
       <div
         ref={islandRef}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
+        onBlurCapture={() => {
+          // Once a focused input/textarea blurs, allow collapse if the pointer is already outside.
+          setTimeout(() => {
+            if (
+              !isTextInputFocused() &&
+              !pointerInsideRef.current &&
+              !isPinnedExpandedRef.current &&
+              !contextMenuOpenRef.current &&
+              !showOnboardingRef.current &&
+              !dropTrayOpenRef.current &&
+              isExpandedRef.current
+            ) {
+              const currentTransitionId = ++transitionIdRef.current;
+              if (collapseGraceTimerRef.current) clearTimeout(collapseGraceTimerRef.current);
+              collapseGraceTimerRef.current = setTimeout(() => {
+                if (
+                  transitionIdRef.current === currentTransitionId &&
+                  !pointerInsideRef.current &&
+                  !isTextInputFocused() &&
+                  !contextMenuOpenRef.current &&
+                  !isPinnedExpandedRef.current
+                ) {
+                  triggerCollapse(currentTransitionId);
+                }
+              }, 260);
+            }
+          }, 0);
+        }}
+        onScroll={(e) => {
+          if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
+          if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
+        }}
         onTransitionEnd={handleTransitionEnd}
         onClick={() => {
           if (
@@ -2770,6 +3390,18 @@ export const IslandApp: React.FC = () => {
             !transientNotif &&
             utilityAlert?.kind !== "timer_done"
           ) {
+            if (isAutoHiddenRef.current) {
+              if (autoHideShowTimerRef.current) {
+                clearTimeout(autoHideShowTimerRef.current);
+                autoHideShowTimerRef.current = null;
+              }
+              if (autoHideExpandTimerRef.current) {
+                clearTimeout(autoHideExpandTimerRef.current);
+                autoHideExpandTimerRef.current = null;
+              }
+              isAutoHiddenRef.current = false;
+              setIsAutoHidden(false);
+            }
             pointerInsideRef.current = true;
             setIsClosing(false);
             setIsExpanded(true);
@@ -2792,20 +3424,28 @@ export const IslandApp: React.FC = () => {
               : "28px"
             : utilityAlert?.kind === "timer_done"
             ? "28px"
+            : isShowingAutoHideLine
+            ? "999px"
             : "20px",
           borderColor:
-            utilityAlert?.kind === "timer_done"
+            isShowingAutoHideLine
+              ? "rgba(255, 255, 255, 0.45)"
+              : utilityAlert?.kind === "timer_done"
               ? "rgba(251, 191, 36, 0.72)"
               : isMediaBackdropActive
               ? "rgba(96, 165, 250, 0.75)"
               : "var(--island-border)",
           boxShadow:
-            utilityAlert?.kind === "timer_done"
+            isShowingAutoHideLine
+              ? "0 0 12px color-mix(in srgb, var(--theme-accent) 70%, transparent)"
+              : utilityAlert?.kind === "timer_done"
               ? "0 0 28px rgba(245, 158, 11, 0.55), inset 0 0 14px rgba(251, 191, 36, 0.25)"
               : isMediaBackdropActive
               ? "0 8px 32px rgba(0, 0, 0, 0.75), 0 0 28px rgba(59, 130, 246, 0.45), inset 0 0 22px rgba(59, 130, 246, 0.35)"
               : undefined,
-          backgroundColor: isMediaBackdropActive && !dropTrayOpen
+          backgroundColor: isShowingAutoHideLine
+            ? "var(--theme-accent)"
+            : isMediaBackdropActive && !dropTrayOpen
             ? "#080b18"
             : !dropTrayOpen && isMediaActive && config.mediaBackgroundMode === "solid"
             ? "#11151d"
@@ -2817,8 +3457,8 @@ export const IslandApp: React.FC = () => {
           transform: shellTransform,
           // @ts-expect-error CSS custom property
           "--surface-alpha": surfaceAlpha,
-          "--theme-accent": activeThemeMeta.color,
-          "--theme-accent-secondary": activeThemeMeta.accent,
+          "--theme-accent": activeThemeMeta.accent,
+          "--theme-accent-secondary": activeThemeMeta.accentSecondary,
           transition: prefersReducedMotion
             ? "none"
             : isClosing
@@ -2833,7 +3473,7 @@ export const IslandApp: React.FC = () => {
           isReducedEffects ? "orbit-reduced-effects" : ""
         } ${isGlassMode || isMediaBackdropActive ? `glass-tone-${activeGlassTone}` : ""} ${
           isMediaBackdropActive && !dropTrayOpen ? "orbit-media-active" : ""
-        } ${isGlassMode && !liveBackdropUrl ? "orbit-glass-nocapture" : ""} relative overflow-hidden select-none border ${
+        } ${isGlassMode && !liveBackdropUrl ? "orbit-glass-nocapture" : ""} relative overflow-clip select-none border ${
           isExpanded || dropTrayOpen ? "cursor-default" : "cursor-pointer"
         }`}
       >
@@ -2882,6 +3522,7 @@ export const IslandApp: React.FC = () => {
 
         {!dropTrayOpen && <>
         {/* COMPACT / INTERMEDIATE 3D CAPSULE LAYER */}
+        {!isShowingAutoHideLine && (
         <CompactCapsule
           isExpanded={isExpanded}
           prefersReducedMotion={prefersReducedMotion}
@@ -2915,21 +3556,29 @@ export const IslandApp: React.FC = () => {
           audioSpectrum={audioSpectrum}
           onOpenHome={handleOpenHome}
         />
+        )}
 
-        {/* EXPANDED 3D PANEL LAYER (356x168 canvas with 3D Drum Section Carousel) */}
+        {/* EXPANDED PANEL LAYER (374x173 canvas) */}
         <div
-          className="absolute top-0 left-0 w-[356px] h-[168px] px-3 pt-2.5 pb-3.5 pr-6 overflow-hidden select-none z-[3]"
+          onScroll={(e) => {
+            if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
+            if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
+          }}
+          className={`absolute top-0 left-0 w-[374px] h-[173px] px-3 pt-2.5 pb-3.5 ${
+            showFileShelf ? "pr-3" : "pr-6"
+          } overflow-clip select-none z-[3]`}
           style={{
             opacity: isExpanded ? 1 : 0,
+            visibility: isExpanded ? "visible" : "hidden",
             transform: isExpanded
-              ? "translate3d(0, 0, 0) scale(1)"
-              : "translate3d(0, 12px, -36px) rotateX(-16deg) scale(0.91)",
+              ? "none"
+              : "translateY(6px) scale(0.96)",
             pointerEvents: isExpanded ? "auto" : "none",
             transition: prefersReducedMotion
               ? "none"
               : isExpanded
-              ? "opacity 210ms ease-out 65ms, transform 340ms cubic-bezier(0.2, 1.18, 0.34, 1) 50ms"
-              : "opacity 110ms ease-in 0ms, transform 180ms ease-in 0ms",
+              ? "opacity 190ms ease-out 45ms, transform 260ms cubic-bezier(0.2, 1.12, 0.34, 1) 35ms, visibility 0ms linear 0ms"
+              : "opacity 110ms ease-in 0ms, transform 150ms ease-in 0ms, visibility 0ms linear 120ms",
           }}
         >
           {/* First-Launch Skippable Guided Tour (Sub-Phase 8.1) */}
@@ -2958,66 +3607,60 @@ export const IslandApp: React.FC = () => {
             </div>
           )}
 
-          {/* 3D Section Indicator Rail on the right edge (Matches reference screenshots) */}
-          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex flex-col items-center space-y-1.5 z-30">
-            {dynamicSections.map((section, idx) => {
-              const isActive = activeSection === idx;
-              return (
-                <button
-                  key={section.id}
-                  type="button"
-                  title={section.label}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveSection(idx);
-                  }}
-                  className={`w-[5px] h-[5px] rounded-full transition-all duration-200 outline-none focus:outline-none cursor-pointer ${
-                    isActive
-                      ? "scale-110 ring-1 ring-white/80 shadow-[0_0_4px_rgba(0,0,0,0.4)]"
-                      : "bg-white/35 hover:bg-white/65 ring-1 ring-black/20 hover:scale-105"
-                  }`}
-                  style={{
-                    backgroundColor: isActive
-                      ? "var(--island-text, #ffffff)"
-                      : undefined,
-                    boxShadow: isActive
-                      ? `0 0 6px ${activeThemeMeta.accent || "#ffffff"}, 0 1px 2px rgba(0,0,0,0.5)`
-                      : "0 0.5px 1.5px rgba(0,0,0,0.3)",
-                  }}
-                  aria-label={section.label}
-                />
-              );
-            })}
-          </div>
+          {/* Section Indicator Rail on the right edge (hidden inside Shelf view) */}
+          {!showFileShelf && dynamicSections.length > 1 && (
+            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex flex-col items-center space-y-0.5 z-30">
+              {dynamicSections.map((section, idx) => {
+                const isActive = activeSection === idx;
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    title={section.label}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      sectionNavDirRef.current = idx >= activeSection ? 1 : -1;
+                      setActiveSection(idx);
+                    }}
+                    className="w-3.5 h-3.5 flex items-center justify-center rounded-full outline-none focus:outline-none cursor-pointer group"
+                    aria-label={section.label}
+                  >
+                    <span
+                      className={`rounded-full transition-all duration-250 ${
+                        isActive
+                          ? "w-[5px] h-[13px] ring-1 ring-white/80 shadow-[0_0_4px_rgba(0,0,0,0.4)]"
+                          : "w-[5px] h-[5px] bg-white/35 group-hover:bg-white/75 ring-1 ring-black/20 group-hover:scale-110"
+                      }`}
+                      style={{
+                        backgroundColor: isActive
+                          ? "var(--island-text, #ffffff)"
+                          : undefined,
+                        boxShadow: isActive
+                          ? `0 0 6px ${activeThemeMeta.accent || "#ffffff"}, 0 1px 2px rgba(0,0,0,0.5)`
+                          : "0 0.5px 1.5px rgba(0,0,0,0.3)",
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          {/* 3D Vertical Drum Stage for Sections */}
-          <div
-            className="relative w-full h-full"
-            style={{
-              perspective: "700px",
-              transformStyle: "preserve-3d",
-            }}
-          >
+          {/* Flat 2D Section Stage (renders only active section so hidden sections never steal clicks or scroll-shift inputs) */}
+          <div className="relative w-full h-full overflow-clip">
             {dynamicSections.map((section, sectionIdx) => {
-              const offset = sectionIdx - activeSection;
-              const isCurrent = offset === 0;
+              const isCurrent = sectionIdx === activeSection;
+              if (!isCurrent) return null;
               return (
                 <div
                   key={section.id}
-                  className="absolute inset-0 w-full h-full"
-                  style={{
-                    opacity: isCurrent ? 1 : 0,
-                    pointerEvents: isCurrent ? "auto" : "none",
-                    transform:
-                      prefersReducedMotion || isCurrent
-                        ? "none"
-                        : `translate3d(0, ${offset * 95}%, ${
-                            Math.abs(offset) * -45
-                          }px) rotateX(${offset * -28}deg) scale(0.9)`,
-                    transition: prefersReducedMotion
-                      ? "none"
-                      : "transform 380ms cubic-bezier(0.22, 1.15, 0.36, 1), opacity 260ms ease",
-                  }}
+                  className={
+                    prefersReducedMotion
+                      ? "w-full h-full"
+                      : sectionNavDirRef.current >= 0
+                      ? "w-full h-full orbit-section-enter-down"
+                      : "w-full h-full orbit-section-enter-up"
+                  }
                 >
                   {section.id === "home" && (
                     <HomeSection
@@ -3152,6 +3795,7 @@ export const IslandApp: React.FC = () => {
         {dropTrayOpen && (
           <FileDropTray
             fileCount={dropCount}
+            webDropSummary={webDropSummary}
             storageMode={config.shelfStorageMode}
             pinnedDestinations={config.pinnedDestinations}
             selected={dropTarget}
@@ -3172,6 +3816,7 @@ export const IslandApp: React.FC = () => {
             }}
           />
         )}
+      </div>
       </div>
     </div>
   );

@@ -48,6 +48,7 @@ export const ipc = {
 
   setIslandState: async (
     state:
+      | "autohide_line"
       | "compact"
       | "compact_alert"
       | "compact_dual"
@@ -193,6 +194,22 @@ export const ipc = {
 
   shareFiles: async (paths: string[]): Promise<void> => {
     return invoke<void>("share_files", { paths });
+  },
+
+  startShelfFileDrag: async (path: string): Promise<void> => {
+    return invoke<void>("start_shelf_file_drag", { path });
+  },
+
+  copyFilesToClipboard: async (paths: string[]): Promise<number> => {
+    return invoke<number>("copy_files_to_clipboard", { paths });
+  },
+
+  sendFilesToOneDrive: async (paths: string[]): Promise<string> => {
+    return invoke<string>("send_files_to_onedrive", { paths });
+  },
+
+  saveDroppedWebAsset: async (url: string, kind: "image" | "video"): Promise<ShelfItem> => {
+    return invoke<ShelfItem>("save_dropped_web_asset", { url, kind });
   },
 
   removeShelfItem: async (id: string): Promise<void> => {

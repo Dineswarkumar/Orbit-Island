@@ -93,10 +93,11 @@ impl HardwareManager {
 
     pub fn free_up_memory(&self) -> MemoryCleanResult {
         let (before_used, _, _) = get_ram_metrics();
-        let trimmed_processes = clean_working_sets();
-        std::thread::sleep(Duration::from_millis(100));
+        let (trimmed_processes, reclaimed_ws_bytes) = clean_working_sets_detailed();
+        std::thread::sleep(Duration::from_millis(220));
         let (ram_used_bytes, _, ram_percentage) = get_ram_metrics();
-        let freed_bytes = system_memory_freed(before_used, ram_used_bytes);
+        let system_freed = system_memory_freed(before_used, ram_used_bytes);
+        let freed_bytes = system_freed.max(reclaimed_ws_bytes);
         let mut metrics = self.last_metrics.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         metrics.ram_used_bytes = ram_used_bytes;
         metrics.ram_percentage = ram_percentage;
@@ -260,16 +261,19 @@ fn system_memory_freed(before_used: u64, after_used: u64) -> u64 {
 }
 
 #[cfg(target_os = "windows")]
-fn trim_process_in_session(pid: u32, current_session: u32) -> bool {
+fn trim_process_in_session_detailed(pid: u32, current_session: u32) -> Option<u64> {
     use windows_sys::Win32::Foundation::{CloseHandle, FALSE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
     };
 
     if pid <= 4 {
-        return false;
+        return None;
     }
 
     unsafe {
@@ -277,26 +281,59 @@ fn trim_process_in_session(pid: u32, current_session: u32) -> bool {
         if ProcessIdToSessionId(pid, &mut process_session) == FALSE
             || process_session != current_session
         {
-            return false;
+            return None;
         }
 
-        let handle = OpenProcess(
-            PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
+        // Request PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA first (works on far more
+        // user-session processes on Windows 10/11 than PROCESS_QUERY_INFORMATION), falling back
+        // to PROCESS_SET_QUOTA alone if query rights are denied.
+        let mut can_query = true;
+        let mut handle = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
             FALSE,
             pid,
         );
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-            return false;
+            can_query = false;
+            handle = OpenProcess(PROCESS_SET_QUOTA, FALSE, pid);
+        }
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return None;
         }
 
-        let trimmed = K32EmptyWorkingSet(handle) != 0;
+        let query_ws = |h| -> u64 {
+            let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            if K32GetProcessMemoryInfo(h, &mut pmc, pmc.cb) != 0 {
+                pmc.WorkingSetSize as u64
+            } else {
+                0
+            }
+        };
+
+        let before_ws = if can_query { query_ws(handle) } else { 0 };
+        let empty_ok = K32EmptyWorkingSet(handle) != 0;
+        let quota_ok = SetProcessWorkingSetSizeEx(handle, usize::MAX, usize::MAX, 0) != 0;
+        let trimmed = empty_ok || quota_ok;
+        let after_ws = if trimmed && can_query { query_ws(handle) } else { 0 };
+
         CloseHandle(handle);
-        trimmed
+
+        if trimmed {
+            Some(before_ws.saturating_sub(after_ws))
+        } else {
+            None
+        }
     }
 }
 
+#[cfg(all(target_os = "windows", test))]
+fn trim_process_in_session(pid: u32, current_session: u32) -> bool {
+    trim_process_in_session_detailed(pid, current_session).is_some()
+}
+
 #[cfg(target_os = "windows")]
-fn clean_working_sets() -> u32 {
+fn clean_working_sets_detailed() -> (u32, u64) {
     use windows_sys::Win32::Foundation::{CloseHandle, FALSE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -306,17 +343,18 @@ fn clean_working_sets() -> u32 {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
     let mut trimmed_count = 0u32;
+    let mut reclaimed_bytes = 0u64;
     let current_pid = unsafe { GetCurrentProcessId() };
     let mut current_session = 0u32;
 
     unsafe {
         if ProcessIdToSessionId(current_pid, &mut current_session) == FALSE {
-            return 0;
+            return (0, 0);
         }
 
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
-            return 0;
+            return (0, 0);
         }
 
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
@@ -324,8 +362,11 @@ fn clean_working_sets() -> u32 {
         if Process32FirstW(snapshot, &mut entry) != FALSE {
             loop {
                 // Limit trimming to apps in ORBIT's sign-in session, not Windows services.
-                if trim_process_in_session(entry.th32ProcessID, current_session) {
+                if let Some(reclaimed) =
+                    trim_process_in_session_detailed(entry.th32ProcessID, current_session)
+                {
                     trimmed_count += 1;
+                    reclaimed_bytes = reclaimed_bytes.saturating_add(reclaimed);
                 }
 
                 if Process32NextW(snapshot, &mut entry) == FALSE {
@@ -336,11 +377,98 @@ fn clean_working_sets() -> u32 {
         CloseHandle(snapshot);
     }
 
-    trimmed_count
+    (trimmed_count, reclaimed_bytes)
 }
 
 #[cfg(not(target_os = "windows"))]
-fn clean_working_sets() -> u32 {
+fn clean_working_sets_detailed() -> (u32, u64) {
+    (0, 0)
+}
+
+/// Trims working sets for ORBIT's main process and all descendant `msedgewebview2.exe`
+/// processes without touching unrelated applications on the desktop.
+#[cfg(target_os = "windows")]
+pub fn trim_own_process_tree() -> u32 {
+    use std::collections::HashSet;
+    use windows_sys::Win32::Foundation::{CloseHandle, FALSE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
+    use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_SET_QUOTA,
+    };
+
+    let mut trimmed = 0u32;
+    let current_pid = unsafe { GetCurrentProcessId() };
+
+    unsafe {
+        let cur_handle = GetCurrentProcess();
+        let empty_ok = K32EmptyWorkingSet(cur_handle) != 0;
+        let quota_ok = SetProcessWorkingSetSizeEx(cur_handle, usize::MAX, usize::MAX, 0) != 0;
+        if empty_ok || quota_ok {
+            trimmed += 1;
+        }
+
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return trimmed;
+        }
+
+        let mut entries: Vec<(u32, u32, String)> = Vec::new();
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snapshot, &mut entry) != FALSE {
+            loop {
+                let name_end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&unit| unit == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..name_end]);
+                entries.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+                if Process32NextW(snapshot, &mut entry) == FALSE {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+
+        // Breadth-first traversal of ORBIT's process tree
+        let mut seen = HashSet::from([current_pid]);
+        let mut queue = vec![current_pid];
+        let mut targets = Vec::new();
+        while let Some(parent_pid) = queue.pop() {
+            for (pid, ppid, name) in &entries {
+                if *ppid == parent_pid && seen.insert(*pid) {
+                    queue.push(*pid);
+                    if name.eq_ignore_ascii_case("msedgewebview2.exe") {
+                        targets.push(*pid);
+                    }
+                }
+            }
+        }
+
+        for pid in targets {
+            let handle = OpenProcess(PROCESS_SET_QUOTA, FALSE, pid);
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                let empty_ok = K32EmptyWorkingSet(handle) != 0;
+                let quota_ok = SetProcessWorkingSetSizeEx(handle, usize::MAX, usize::MAX, 0) != 0;
+                if empty_ok || quota_ok {
+                    trimmed += 1;
+                }
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    trimmed
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn trim_own_process_tree() -> u32 {
     0
 }
 

@@ -181,7 +181,11 @@ pub fn enforce_frameless(window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, position: &str) -> Result<(), String> {
+pub fn position_island_window<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+    position: &str,
+    top_gap_px: u32,
+) -> Result<(), String> {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
@@ -199,9 +203,9 @@ pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, posi
         "top-right" => (screen_width - 860.0 - 24.0).max(0.0),
         _ => (screen_width - 860.0) / 2.0,
     };
-    // Keep the island below a taskbar docked to the top edge. The old fixed 10px
-    // offset placed it directly over the taskbar and made its controls hard to reach.
-    let mut y_px = (10.0 * scale).round() as i32;
+    // Keep the island below a taskbar docked to the top edge, honoring the user's top gap (1..=15px).
+    let top_gap = top_gap_px.clamp(1, 15) as f64;
+    let mut y_px = (top_gap * scale).round() as i32;
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect};
@@ -210,14 +214,14 @@ pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, posi
         if !taskbar.is_null() {
             let mut rect: RECT = std::mem::zeroed();
             if GetWindowRect(taskbar, &mut rect) != 0 && rect.top <= 2 && rect.bottom > 0 {
-                y_px = rect.bottom.saturating_add((10.0 * scale).round() as i32);
+                y_px = rect.bottom.saturating_add((top_gap * scale).round() as i32);
             }
         }
     }
 
     let x_px = (x * scale).round() as i32;
     let width_px = (860.0 * scale).round() as i32;
-    let height_px = (188.0 * scale).round() as i32;
+    let height_px = (190.0 * scale).round() as i32;
 
     let pos_result = unsafe {
         SetWindowPos(
@@ -237,42 +241,47 @@ pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, posi
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn position_island_window<R: tauri::Runtime>(window: &WebviewWindow<R>, position: &str) -> Result<(), String> {
+pub fn position_island_window<R: tauri::Runtime>(
+    window: &WebviewWindow<R>,
+    position: &str,
+    top_gap_px: u32,
+) -> Result<(), String> {
     let monitor = window
         .primary_monitor()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Primary monitor not found".to_string())?;
     let scale = monitor.scale_factor();
     let screen_width = monitor.size().width as f64 / scale;
+    let top_gap = top_gap_px.clamp(1, 15) as f64;
     let x = match position {
         "top-left" => 24.0,
         "top-right" => (screen_width - 860.0 - 24.0).max(0.0),
         _ => (screen_width - 860.0) / 2.0,
     };
     window
-        .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y: 10.0 }))
+        .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y: top_gap }))
         .map_err(|e| e.to_string())?;
     window
         .set_size(tauri::Size::Logical(tauri::LogicalSize {
             width: 860.0,
-            height: 188.0,
+            height: 190.0,
         }))
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[cfg(target_os = "windows")]
-pub fn init_island_window(window: &WebviewWindow, position: &str) -> Result<(), String> {
+pub fn init_island_window(window: &WebviewWindow, position: &str, top_gap_px: u32) -> Result<(), String> {
     enforce_frameless(window)?;
-    position_island_window(window, position)?;
+    position_island_window(window, position, top_gap_px)?;
     apply_island_region(window, "compact")?;
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn init_island_window(window: &WebviewWindow, position: &str) -> Result<(), String> {
+pub fn init_island_window(window: &WebviewWindow, position: &str, top_gap_px: u32) -> Result<(), String> {
     enforce_frameless(window)?;
-    position_island_window(window, position)?;
+    position_island_window(window, position, top_gap_px)?;
     Ok(())
 }
 
@@ -342,14 +351,15 @@ pub fn apply_island_region_sized(
 
     let (x1_f, y1_f, x2_f, y2_f, corner_f) = match state {
         "suppressed" => (0.0, 0.0, 0.0, 0.0, 0.0),
+        "autohide_line" => aligned_bounds(124.0, 16.0, 12.0),
         "compact" | "compact_alert" => dynamic_compact.unwrap_or_else(|| aligned_bounds(180.0, 48.0, 46.0)),
         "compact_dual" => dynamic_compact.unwrap_or_else(|| aligned_bounds(264.0, 48.0, 46.0)),
         "notification" => aligned_bounds(328.0, 74.0, 56.0),
         // Use a square-ended hit region for the notification action row. A large rounded
         // corner here clips the lower-right Dismiss button on Windows, especially at scaled DPI.
-        "notification_hover" => aligned_bounds(384.0, 150.0, 0.0),
-        "expanded" => aligned_bounds(368.0, 180.0, 56.0),
-        "drag_targets" => aligned_bounds(828.0, 188.0, 52.0),
+        "notification_hover" => aligned_bounds(392.0, 152.0, 0.0),
+        "expanded" => aligned_bounds(386.0, 186.0, 40.0),
+        "drag_targets" => aligned_bounds(828.0, 190.0, 52.0),
         _ => return Err(format!("Unsupported island state for region: {state}")),
     };
 
@@ -526,11 +536,12 @@ pub fn set_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmost:
         SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
     };
     if let Ok(hwnd) = window.hwnd() {
-        unsafe {
+        let hwnd_raw = hwnd.0 as isize;
+        let apply = move || unsafe {
             // Re-issuing HWND_TOPMOST on an already-topmost window moves it to the top of the
             // topmost band, i.e. ABOVE popup menus that were created after it. Skip the call
             // when the state already matches so right-click menus stay on top of the island.
-            let is_topmost = (GetWindowLongW(hwnd.0 as HWND, GWL_EXSTYLE) as u32
+            let is_topmost = (GetWindowLongW(hwnd_raw as HWND, GWL_EXSTYLE) as u32
                 & (WS_EX_TOPMOST as u32))
                 != 0;
             if is_topmost == topmost {
@@ -538,7 +549,7 @@ pub fn set_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmost:
             }
             let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
             SetWindowPos(
-                hwnd.0 as HWND,
+                hwnd_raw as HWND,
                 insert_after,
                 0,
                 0,
@@ -546,6 +557,9 @@ pub fn set_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmost:
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+        };
+        if window.run_on_main_thread(apply).is_err() {
+            apply();
         }
     }
 }
@@ -562,10 +576,11 @@ pub fn force_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmos
         SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     };
     if let Ok(hwnd) = window.hwnd() {
-        unsafe {
+        let hwnd_raw = hwnd.0 as isize;
+        let apply = move || unsafe {
             let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
             SetWindowPos(
-                hwnd.0 as HWND,
+                hwnd_raw as HWND,
                 insert_after,
                 0,
                 0,
@@ -573,6 +588,9 @@ pub fn force_window_topmost<R: tauri::Runtime>(window: &WebviewWindow<R>, topmos
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+        };
+        if window.run_on_main_thread(apply).is_err() {
+            apply();
         }
     }
 }
@@ -595,17 +613,35 @@ pub fn set_window_capture_stealth<R: tauri::Runtime>(
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
 
     if let Ok(hwnd) = window.hwnd() {
+        let hwnd_raw = hwnd.0 as isize;
         let affinity = if hide_from_capture {
             WDA_EXCLUDEFROMCAPTURE
         } else {
             WDA_NONE
         };
-        // Serialise with the live-backdrop sampler, which briefly toggles the same flag.
-        let _guard = CAPTURE_AFFINITY_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        unsafe {
-            let _ = SetWindowDisplayAffinity(hwnd.0 as HWND, affinity);
+        let apply = move || {
+            let _guard = CAPTURE_AFFINITY_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            unsafe {
+                let ok = SetWindowDisplayAffinity(hwnd_raw as HWND, affinity);
+                if ok == 0 {
+                    log::warn!(
+                        "SetWindowDisplayAffinity(affinity={affinity:#x}) failed with os error: {}",
+                        std::io::Error::last_os_error()
+                    );
+                }
+            }
+        };
+        // SetWindowDisplayAffinity must run on the window's owning UI thread for reliable
+        // DWM synchronization across screen-share and screenshot sessions.
+        if window.run_on_main_thread(apply).is_err() {
+            let _guard = CAPTURE_AFFINITY_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            unsafe {
+                let _ = SetWindowDisplayAffinity(hwnd_raw as HWND, affinity);
+            }
         }
     }
 }
@@ -1039,8 +1075,9 @@ pub fn capture_live_backdrop(
     let already_excluded = has_affinity && affinity == WDA_EXCLUDEFROMCAPTURE;
 
     // Prefer the compositor's actual desktop pixels. This captures DirectComposition and
-    // accelerated app surfaces (PowerPoint, browsers, video) that GetWindowDC cannot read.
-    // Temporarily exclude only this island from capture, then restore the user's setting.
+    // accelerated app surfaces (browsers, video, dark/light IDE windows) for real-time
+    // Liquid Glass refraction and reflections. Temporarily exclude only this island from
+    // capture while holding CAPTURE_AFFINITY_LOCK, then restore the user's setting.
     let direct_capture_ok = if already_excluded {
         unsafe {
             SetStretchBltMode(hdc_comp, HALFTONE);
@@ -1280,6 +1317,7 @@ pub fn capture_live_backdrop(
 pub fn ensure_window_on_screen<R: tauri::Runtime>(
     window: &WebviewWindow<R>,
     position: &str,
+    top_gap_px: u32,
 ) -> Result<(), String> {
     let monitor = match window.current_monitor().map_err(|e| e.to_string())? {
         Some(m) => m,
@@ -1300,7 +1338,7 @@ pub fn ensure_window_on_screen<R: tauri::Runtime>(
     let max_y = mon_pos.y + mon_size.height as i32;
 
     if win_pos.x < min_x || win_pos.x >= max_x || win_pos.y < min_y || win_pos.y >= max_y {
-        position_island_window(window, position)?;
+        position_island_window(window, position, top_gap_px)?;
     }
 
     Ok(())
