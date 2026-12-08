@@ -70,7 +70,8 @@ export function estimateCompactWidth({
 
   if (utilityAlert) {
     if (utilityAlert.kind === "timer_done") return 316;
-    return 120 + indicatorExtra;
+    const textLen = Math.max(utilityAlert.label.length, utilityAlert.detail.length);
+    return Math.min(235, Math.max(158, Math.round(92 + textLen * 7.2 + indicatorExtra)));
   }
 
   const isDual = timerRemainingSecs > 0 && isMediaActive && hasMediaSession;
@@ -189,7 +190,11 @@ export const IslandApp: React.FC = () => {
     null
   );
   const [isNotifHovered, setIsNotifHovered] = useState(false);
+  const [measuredNotifHeight, setMeasuredNotifHeight] = useState<number | null>(null);
+  const [measuredExpandedHeight, setMeasuredExpandedHeight] = useState<number | null>(null);
+  const [measuredShelfHeight, setMeasuredShelfHeight] = useState<number | null>(null);
   const [showHomeNotifications, setShowHomeNotifications] = useState(false);
+  const [showFileShelf, setShowFileShelf] = useState(false);
   const [showTimerOverlay, setShowTimerOverlay] = useState(false);
   const [homeSubView, setHomeSubView] = useState<"auto" | "media" | "call" | "clock">("auto");
   const [selectedNotifId, setSelectedNotifId] = useState<number | null>(null);
@@ -270,9 +275,13 @@ export const IslandApp: React.FC = () => {
   const utilityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevUtilityRef = useRef<{
     acPowerConnected: boolean | null;
+    batteryPercentage: number | null;
+    batterySaverActive: boolean;
     wifiConnected: boolean;
     bluetoothEnabled: boolean;
     hotspotActive: boolean;
+    airplaneModeActive: boolean;
+    locationActive: boolean;
   } | null>(null);
   const prevDownloadRef = useRef<string | null>(null);
   const utilityAlertQueueRef = useRef<SystemUtilityAlert[]>([]);
@@ -667,7 +676,7 @@ export const IslandApp: React.FC = () => {
 
     const apply = () => {
       lastRegionWidthRef.current = compactPillWidth;
-      ipc.updateIslandRegion(ns, compactPillWidth).catch(() => {});
+      ipc.updateIslandRegion(ns, compactPillWidth, null).catch(() => {});
     };
     if (compactPillWidth >= lastRegionWidthRef.current) {
       apply();
@@ -676,6 +685,46 @@ export const IslandApp: React.FC = () => {
     const t = setTimeout(apply, 340);
     return () => clearTimeout(t);
   }, [compactPillWidth, isExpanded, transientNotif, utilityAlert?.kind, isAutoHidden]);
+
+  // Keep native hit region synchronized when notification hover, expanded notifications, or shelf grow responsively
+  useEffect(() => {
+    if (isAutoHidden || dropTrayOpen) return;
+    if (isExpanded && activeSection === 0 && showFileShelf) {
+      const targetH = measuredShelfHeight ? measuredShelfHeight + 12 : 268;
+      ipc.updateIslandRegion("expanded", 428, targetH).catch(() => {});
+      return;
+    }
+    if (isExpanded && showHomeNotifications && activeSection === 0) {
+      const targetH = measuredExpandedHeight ? measuredExpandedHeight + 12 : 212;
+      ipc.updateIslandRegion("expanded", 428, targetH).catch(() => {});
+      return;
+    }
+    if (isExpanded) {
+      ipc.updateIslandRegion("expanded", 428, 198).catch(() => {});
+      return;
+    }
+    if (!isExpanded && transientNotif && config.notificationsEnabled) {
+      if (isNotifHovered) {
+        const targetH = measuredNotifHeight ? measuredNotifHeight + 28 : 164;
+        ipc.updateIslandRegion("notification_hover", 426, targetH).catch(() => {});
+      } else {
+        ipc.updateIslandRegion("notification", 352, 78).catch(() => {});
+      }
+    }
+  }, [
+    isAutoHidden,
+    dropTrayOpen,
+    isExpanded,
+    showFileShelf,
+    measuredShelfHeight,
+    showHomeNotifications,
+    activeSection,
+    measuredExpandedHeight,
+    transientNotif,
+    isNotifHovered,
+    measuredNotifHeight,
+    config.notificationsEnabled,
+  ]);
 
   const [isPinnedExpanded, setIsPinnedExpanded] = useState(false);
   const isPinnedExpandedRef = useRef(false);
@@ -846,7 +895,6 @@ export const IslandApp: React.FC = () => {
 
   // File Shelf state
   const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
-  const [showFileShelf, setShowFileShelf] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -1626,6 +1674,7 @@ export const IslandApp: React.FC = () => {
       setTransientNotif(null);
       isNotifHoveredRef.current = false;
       setIsNotifHovered(false);
+      setMeasuredNotifHeight(null);
       setIsNotifEntering(false);
       notificationRemainingMsRef.current = 0;
       notificationDeadlineMsRef.current = null;
@@ -1783,6 +1832,8 @@ export const IslandApp: React.FC = () => {
           }
           notificationDeadlineMsRef.current = null;
           notificationRemainingMsRef.current = 0;
+          setMeasuredNotifHeight(null);
+          setMeasuredExpandedHeight(null);
           setTransientNotif(null);
           setIsExpanded(false);
           nativeStateRef.current = "compact";
@@ -1796,77 +1847,179 @@ export const IslandApp: React.FC = () => {
         const m = event.payload;
         setHardwareMetrics(m);
 
+        const saverNow = Boolean(m.batterySaverActive);
+        const airplaneNow = Boolean(m.airplaneModeActive);
+        const locationNow = Boolean(m.locationActive);
+
         if (!prevUtilityRef.current) {
           prevUtilityRef.current = {
             acPowerConnected: m.acPowerConnected,
+            batteryPercentage: m.batteryPercentage,
+            batterySaverActive: saverNow,
             wifiConnected: m.wifiConnected,
             bluetoothEnabled: m.bluetoothEnabled,
             hotspotActive: m.hotspotActive,
+            airplaneModeActive: airplaneNow,
+            locationActive: locationNow,
           };
           prevDownloadRef.current = m.lastCompletedDownload;
         } else {
           const prev = prevUtilityRef.current;
           const alertsToTrigger: SystemUtilityAlert[] = [];
 
-          if (prev.acPowerConnected !== null && m.acPowerConnected !== null && m.acPowerConnected !== prev.acPowerConnected) {
-            alertsToTrigger.push(m.acPowerConnected
-              ? {
-                  kind: "charger_on",
-                  label: "Power Connected",
-                  detail: m.batteryPercentage == null ? "AC power · no battery" : `${m.batteryPercentage}% battery`,
-                  color: "#22c55e",
-                }
-              : {
-                  kind: "charger_off",
-                  label: "Power Disconnected",
-                  detail: m.batteryPercentage == null ? "No battery detected" : `${m.batteryPercentage}% battery`,
-                  color: "#f59e0b",
-                });
+          if (
+            prev.acPowerConnected !== null &&
+            m.acPowerConnected !== null &&
+            m.acPowerConnected !== prev.acPowerConnected
+          ) {
+            alertsToTrigger.push(
+              m.acPowerConnected
+                ? {
+                    kind: "charger_on",
+                    label: "Power Connected",
+                    detail:
+                      m.batteryPercentage == null
+                        ? "AC power"
+                        : `${m.batteryPercentage}% · Charging`,
+                    color: "#10b981",
+                  }
+                : {
+                    kind: "charger_off",
+                    label: "On Battery",
+                    detail:
+                      m.batteryPercentage == null
+                        ? "AC disconnected"
+                        : `${m.batteryPercentage}% remaining`,
+                    color: "#f59e0b",
+                  }
+            );
           }
+
+          if (
+            m.batteryPercentage != null &&
+            prev.batteryPercentage != null &&
+            m.acPowerConnected === false &&
+            m.batteryCharging !== true
+          ) {
+            if (prev.batteryPercentage > 10 && m.batteryPercentage <= 10) {
+              alertsToTrigger.push({
+                kind: "battery_critical",
+                label: "Critical Battery",
+                detail: `${m.batteryPercentage}% · Plug in charger`,
+                color: "#f43f5e",
+              });
+            } else if (prev.batteryPercentage > 20 && m.batteryPercentage <= 20) {
+              alertsToTrigger.push({
+                kind: "battery_low",
+                label: "Low Battery",
+                detail: `${m.batteryPercentage}% remaining`,
+                color: "#f97316",
+              });
+            }
+          }
+
+          if (saverNow !== prev.batterySaverActive) {
+            alertsToTrigger.push(
+              saverNow
+                ? {
+                    kind: "battery_saver_on",
+                    label: "Battery Saver",
+                    detail: "Enabled",
+                    color: "#eab308",
+                  }
+                : {
+                    kind: "battery_saver_off",
+                    label: "Battery Saver",
+                    detail: "Off",
+                    color: "#94a3b8",
+                  }
+            );
+          }
+
           if (m.wifiConnected !== prev.wifiConnected) {
-            alertsToTrigger.push(m.wifiConnected
-              ? {
-                  kind: "wifi_on",
-                  label: "Wi-Fi",
-                  detail: "Connected",
-                  color: "#38bdf8",
-                }
-              : {
-                  kind: "wifi_off",
-                  label: "Wi-Fi",
-                  detail: "Disconnected",
-                  color: "#94a3b8",
-                });
+            alertsToTrigger.push(
+              m.wifiConnected
+                ? {
+                    kind: "wifi_on",
+                    label: "Wi-Fi",
+                    detail: "Connected",
+                    color: "#38bdf8",
+                  }
+                : {
+                    kind: "wifi_off",
+                    label: "Wi-Fi",
+                    detail: "Disconnected",
+                    color: "#f87171",
+                  }
+            );
           }
           if (m.bluetoothEnabled !== prev.bluetoothEnabled) {
-            alertsToTrigger.push(m.bluetoothEnabled
-              ? {
-                  kind: "bt_on",
-                  label: "Bluetooth",
-                  detail: "Connected",
-                  color: "#60a5fa",
-                }
-              : {
-                  kind: "bt_off",
-                  label: "Bluetooth",
-                  detail: "Off",
-                  color: "#94a3b8",
-                });
+            alertsToTrigger.push(
+              m.bluetoothEnabled
+                ? {
+                    kind: "bt_on",
+                    label: "Bluetooth",
+                    detail: "Connected",
+                    color: "#3b82f6",
+                  }
+                : {
+                    kind: "bt_off",
+                    label: "Bluetooth",
+                    detail: "Off",
+                    color: "#94a3b8",
+                  }
+            );
           }
           if (m.hotspotActive !== prev.hotspotActive) {
-            alertsToTrigger.push(m.hotspotActive
-              ? {
-                  kind: "hotspot_on",
-                  label: "Hotspot",
-                  detail: "Active",
-                  color: "#34d399",
-                }
-              : {
-                  kind: "hotspot_off",
-                  label: "Hotspot",
-                  detail: "Off",
-                  color: "#94a3b8",
-                });
+            alertsToTrigger.push(
+              m.hotspotActive
+                ? {
+                    kind: "hotspot_on",
+                    label: "Hotspot",
+                    detail: "Active",
+                    color: "#10b981",
+                  }
+                : {
+                    kind: "hotspot_off",
+                    label: "Hotspot",
+                    detail: "Off",
+                    color: "#94a3b8",
+                  }
+            );
+          }
+          if (airplaneNow !== prev.airplaneModeActive) {
+            alertsToTrigger.push(
+              airplaneNow
+                ? {
+                    kind: "airplane_on",
+                    label: "Airplane Mode",
+                    detail: "Enabled",
+                    color: "#a855f7",
+                  }
+                : {
+                    kind: "airplane_off",
+                    label: "Airplane Mode",
+                    detail: "Off",
+                    color: "#38bdf8",
+                  }
+            );
+          }
+          if (locationNow !== prev.locationActive) {
+            alertsToTrigger.push(
+              locationNow
+                ? {
+                    kind: "location_on",
+                    label: "Location",
+                    detail: "In Use",
+                    color: "#fb7185",
+                  }
+                : {
+                    kind: "location_off",
+                    label: "Location",
+                    detail: "Idle",
+                    color: "#94a3b8",
+                  }
+            );
           }
 
           if (
@@ -1885,9 +2038,13 @@ export const IslandApp: React.FC = () => {
 
           prevUtilityRef.current = {
             acPowerConnected: m.acPowerConnected,
+            batteryPercentage: m.batteryPercentage,
+            batterySaverActive: saverNow,
             wifiConnected: m.wifiConnected,
             bluetoothEnabled: m.bluetoothEnabled,
             hotspotActive: m.hotspotActive,
+            airplaneModeActive: airplaneNow,
+            locationActive: locationNow,
           };
 
           alertsToTrigger.forEach((alert) => triggerUtilityAlertRef.current(alert));
@@ -2264,6 +2421,7 @@ export const IslandApp: React.FC = () => {
           setActiveSection(0);
           setShowHomeNotifications(false);
           setSelectedNotifId(null);
+          setMeasuredExpandedHeight(null);
         }
       } catch (err) {
         console.error(
@@ -2492,6 +2650,7 @@ export const IslandApp: React.FC = () => {
         }
         isNotifHoveredRef.current = false;
         setIsNotifHovered(false);
+        setMeasuredNotifHeight(null);
         setTimeout(() => {
           if (
             !isNotifHoveredRef.current &&
@@ -2618,7 +2777,7 @@ export const IslandApp: React.FC = () => {
 
   // Section scroll handler between Home, Calendar, and Hardware Monitor
   const handleWheel = (e: React.WheelEvent) => {
-    if (!isExpanded || showFileShelf || isTextInputFocused()) return;
+    if (!isExpanded || showFileShelf || showHomeNotifications || isTextInputFocused()) return;
     // Do not hijack wheel scrolling when the pointer is over an inner scrollable list (e.g. Calendar tasks)
     let node = e.target as HTMLElement | null;
     while (node && node !== islandRef.current) {
@@ -2883,7 +3042,60 @@ export const IslandApp: React.FC = () => {
     setTransientNotif(null);
     isNotifHoveredRef.current = false;
     setIsNotifHovered(false);
+    setMeasuredNotifHeight(null);
     setIsNotifEntering(false);
+  };
+
+  // Dismiss ONLY the floating toast preview (keeps the notification available inside Expanded Island)
+  const handleDismissPreviewOnly = (id: number) => {
+    notifQueueRef.current = notifQueueRef.current.filter((n) => n.id !== id);
+    seenNotifIdsRef.current.add(id);
+    if (transientNotifRef.current?.id === id) {
+      playNextNotification();
+    }
+  };
+
+  const handleDismissNotificationMessage = async (msgId: number) => {
+    try {
+      setNotificationSnapshot((prev) => {
+        if (!prev) return null;
+        const updated: NotificationItem[] = [];
+        for (const group of prev.notifications) {
+          const msgs = group.messages ?? [];
+          if (msgs.some((m) => m.id === msgId)) {
+            const remaining = msgs.filter((m) => m.id !== msgId);
+            if (remaining.length > 0) {
+              const newest = remaining[0];
+              updated.push({
+                ...group,
+                id: newest.id,
+                title: newest.title,
+                body: newest.body,
+                timestampMs: newest.timestampMs,
+                isCritical: remaining.some((m) => m.isCritical),
+                count: remaining.length,
+                messages: remaining,
+                underlyingIds: group.underlyingIds?.filter((uid) => uid !== msgId),
+              });
+            }
+          } else if (group.id !== msgId) {
+            updated.push(group);
+          }
+        }
+        if (updated.length === 0) {
+          setShowHomeNotifications(false);
+          setMeasuredExpandedHeight(null);
+        }
+        return {
+          ...prev,
+          notifications: updated,
+          totalCount: updated.length,
+        };
+      });
+      await ipc.dismissNotificationMessage(msgId);
+    } catch (err) {
+      console.error("Failed to dismiss notification message:", err);
+    }
   };
 
   const handleDismissNotification = async (id: number) => {
@@ -2926,6 +3138,8 @@ export const IslandApp: React.FC = () => {
       }
       notificationDeadlineMsRef.current = null;
       notificationRemainingMsRef.current = 0;
+      setMeasuredNotifHeight(null);
+      setMeasuredExpandedHeight(null);
       setTransientNotif(null);
       setSelectedNotifId(null);
       setShowHomeNotifications(false);
@@ -3145,8 +3359,19 @@ export const IslandApp: React.FC = () => {
     let isMounted = true;
     const isActiveShell = isExpanded || Boolean(transientNotif) || dropTrayOpen;
 
+    const intervalTime = isActiveShell ? 1000 : 2000;
+    let timer: number | null = null;
+    const scheduleNextCapture = () => {
+      if (!isMounted) return;
+      const delay = document.hidden ? 2500 : intervalTime;
+      timer = window.setTimeout(() => void fetchBackdrop(), delay);
+    };
     const fetchBackdrop = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (!isMounted) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        scheduleNextCapture();
+        return;
+      }
       try {
         const res = await invoke<{ dataUrl: string; avgLuminance: number } | null>("get_live_backdrop");
         if (isMounted && res?.dataUrl) {
@@ -3155,15 +3380,15 @@ export const IslandApp: React.FC = () => {
         }
       } catch {
         // Silently handle if command unavailable
+      } finally {
+        scheduleNextCapture();
       }
     };
 
     void fetchBackdrop();
-    const intervalTime = isActiveShell ? 500 : 800;
-    const timer = setInterval(fetchBackdrop, intervalTime);
     return () => {
       isMounted = false;
-      clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [
     effectiveTransparencyMode,
@@ -3293,29 +3518,41 @@ export const IslandApp: React.FC = () => {
   const currentShellWidth = dropTrayOpen
     ? 760
     : isExpanded
-    ? 374
+    ? 416
     : transientNotif
     ? isNotifHovered
-      ? 368
-      : 316
+      ? 416
+      : 344
     : utilityAlert?.kind === "timer_done"
     ? 316
     : isShowingAutoHideLine
     ? 96
     : compactPillWidth;
 
+  const isExpandedNotificationsOpen =
+    isExpanded && activeSection === 0 && showHomeNotifications && Boolean(displayNotif);
+
+  const isExpandedShelfOpen =
+    isExpanded && activeSection === 0 && showFileShelf;
+
   const currentShellHeight = dropTrayOpen
     ? 156
     : isExpanded
-    ? 173
+    ? isExpandedShelfOpen
+      ? measuredShelfHeight ?? 256
+      : isExpandedNotificationsOpen && measuredExpandedHeight !== null
+      ? measuredExpandedHeight
+      : 186
     : transientNotif
     ? isNotifHovered
-      ? 112
-      : 56
+      ? measuredNotifHeight ?? 132
+      : 64
     : utilityAlert?.kind === "timer_done"
     ? 56
     : isShowingAutoHideLine
     ? 5
+    : utilityAlert
+    ? 46
     : 40;
 
   const isGlassMode =
@@ -3535,6 +3772,8 @@ export const IslandApp: React.FC = () => {
           setIsNotifHovered={setIsNotifHovered}
           onViewNotification={handleViewNotification}
           onDismissNotification={handleDismissNotification}
+          onDismissPreviewOnly={handleDismissPreviewOnly}
+          onMeasuredNotifHeight={setMeasuredNotifHeight}
           isMediaActive={isMediaActive}
           mediaSession={mediaSession}
           timeDisplay={timeDisplay}
@@ -3558,16 +3797,25 @@ export const IslandApp: React.FC = () => {
         />
         )}
 
-        {/* EXPANDED PANEL LAYER (374x173 canvas) */}
+        {/* EXPANDED PANEL LAYER (416 x responsive height canvas) */}
         <div
           onScroll={(e) => {
             if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
             if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
           }}
-          className={`absolute top-0 left-0 w-[374px] h-[173px] px-3 pt-2.5 pb-3.5 ${
-            showFileShelf ? "pr-3" : "pr-6"
+          className={`absolute top-0 left-0 w-[416px] px-3 pt-2.5 pb-3.5 ${
+            showFileShelf || isExpandedNotificationsOpen ? "pr-3" : "pr-6"
           } overflow-clip select-none z-[3]`}
           style={{
+            height: `${
+              isExpanded
+                ? isExpandedShelfOpen
+                  ? measuredShelfHeight ?? 256
+                  : isExpandedNotificationsOpen && measuredExpandedHeight !== null
+                  ? measuredExpandedHeight
+                  : 186
+                : 186
+            }px`,
             opacity: isExpanded ? 1 : 0,
             visibility: isExpanded ? "visible" : "hidden",
             transform: isExpanded
@@ -3577,7 +3825,7 @@ export const IslandApp: React.FC = () => {
             transition: prefersReducedMotion
               ? "none"
               : isExpanded
-              ? "opacity 190ms ease-out 45ms, transform 260ms cubic-bezier(0.2, 1.12, 0.34, 1) 35ms, visibility 0ms linear 0ms"
+              ? "opacity 190ms ease-out 45ms, transform 260ms cubic-bezier(0.2, 1.12, 0.34, 1) 35ms, height 240ms ease-out, visibility 0ms linear 0ms"
               : "opacity 110ms ease-in 0ms, transform 150ms ease-in 0ms, visibility 0ms linear 120ms",
           }}
         >
@@ -3607,8 +3855,8 @@ export const IslandApp: React.FC = () => {
             </div>
           )}
 
-          {/* Section Indicator Rail on the right edge (hidden inside Shelf view) */}
-          {!showFileShelf && dynamicSections.length > 1 && (
+          {/* Section Indicator Rail on the right edge (hidden inside Shelf & Notifications views) */}
+          {!showFileShelf && !isExpandedNotificationsOpen && dynamicSections.length > 1 && (
             <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex flex-col items-center space-y-0.5 z-30">
               {dynamicSections.map((section, idx) => {
                 const isActive = activeSection === idx;
@@ -3672,8 +3920,10 @@ export const IslandApp: React.FC = () => {
                       displayNotif={displayNotif}
                       notificationSnapshot={notificationSnapshot}
                       onDismissNotification={handleDismissNotification}
+                      onDismissNotificationMessage={handleDismissNotificationMessage}
                       onClearAllNotifications={handleClearAllNotifications}
                       onViewNotification={handleViewNotification}
+                      onMeasuredExpandedHeight={setMeasuredExpandedHeight}
                       formatRelativeTime={formatRelativeTime}
                       isMediaActive={isMediaActive}
                       mediaSession={mediaSession}
@@ -3709,6 +3959,7 @@ export const IslandApp: React.FC = () => {
                       showFileShelf={showFileShelf}
                       setShowFileShelf={setShowFileShelf}
                       onRefreshShelf={() => ipc.getShelfItems().then(setShelfItems)}
+                      onMeasuredShelfHeight={setMeasuredShelfHeight}
                       callDurationSecs={callDurationSecs}
                       audioSpectrum={audioSpectrum}
                       todayNextEvent={todayNextEvent}
@@ -3782,6 +4033,7 @@ export const IslandApp: React.FC = () => {
                     <HardwareSection
                       activeThemeMeta={activeThemeMeta}
                       hardwareMetrics={hardwareMetrics}
+                      showSystemUtilityStatus={config.showSystemUtilityStatus}
                       formatNetworkSpeed={formatNetworkSpeed}
                       onFreeMemory={handleFreeMemory}
                     />

@@ -13,6 +13,7 @@ dist-ssr/
 
 # Tauri / Rust build artifacts
 src-tauri/target/
+/native-spike/target/
 src-tauri/gen/
 /release/
 

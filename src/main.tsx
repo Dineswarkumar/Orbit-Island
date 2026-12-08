@@ -73,7 +73,15 @@ const Root: React.FC = () => {
       <Suspense
         fallback={
           isSettings ? (
-            <div className="h-full w-full bg-[#0a0e17]" aria-label="Loading ORBIT Settings" />
+            <div
+              className="h-full w-full bg-[#0a0e17] text-slate-200 flex flex-col items-center justify-center gap-3 select-none"
+              aria-label="Loading ORBIT Settings"
+            >
+              <div className="w-7 h-7 rounded-full border-2 border-cyan-400/25 border-t-cyan-400 animate-spin" />
+              <span className="text-xs font-medium tracking-wide text-slate-400">
+                Loading ORBIT Settings...
+              </span>
+            </div>
           ) : (
             <StartupCapsule />
           )

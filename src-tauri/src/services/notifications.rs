@@ -13,6 +13,24 @@ pub struct NotificationAction {
     pub is_supported: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationSourceKind {
+    #[default]
+    Native,
+    Web,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationMessageEntry {
+    pub id: u32,
+    pub title: String,
+    pub body: String,
+    pub timestamp_ms: u64,
+    pub is_critical: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationItem {
@@ -28,6 +46,16 @@ pub struct NotificationItem {
     pub app_icon: Option<String>,
     #[serde(default)]
     pub underlying_ids: Vec<u32>,
+    #[serde(default)]
+    pub messages: Vec<NotificationMessageEntry>,
+    #[serde(default)]
+    pub source_kind: NotificationSourceKind,
+    #[serde(default)]
+    pub origin_host: Option<String>,
+    #[serde(default)]
+    pub web_service: Option<String>,
+    #[serde(default)]
+    pub icon_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,8 +114,9 @@ impl NotificationManager {
                 }
 
                 while is_running.load(Ordering::Relaxed) {
-                    let raw_snapshot = fetch_notifications_internal(&dismissed_store);
-                    let config = crate::services::config::load_config(&app);
+                    let config = crate::current_config(&app);
+                    let raw_snapshot =
+                        fetch_notifications_internal(&dismissed_store, config.privacy_mode);
                     let snapshot = apply_filtering_and_privacy(raw_snapshot, &config);
 
                     let changed = {
@@ -119,6 +148,23 @@ impl NotificationManager {
         self.last_snapshot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
+    pub fn find_notification_by_id(&self, id: u32) -> Option<NotificationItem> {
+        let snap = self
+            .last_snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        snap.notifications
+            .iter()
+            .find(|n| n.id == id || n.underlying_ids.contains(&id))
+            .cloned()
+            .or_else(|| {
+                snap.active_notification
+                    .as_ref()
+                    .filter(|n| n.id == id || n.underlying_ids.contains(&id))
+                    .cloned()
+            })
+    }
+
     pub fn dismiss_notification(&self, id: u32) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -136,6 +182,19 @@ impl NotificationManager {
                 }
             }
         }
+    }
+
+    pub fn dismiss_single_notification(&self, id: u32) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+
+        let mut dismissed = self
+            .dismissed_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        dismissed.insert(id, now);
     }
 
     pub fn clear_all(&self) {
@@ -229,454 +288,288 @@ pub async fn request_access_async() -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-#[cfg(target_os = "windows")]
-fn detect_image_mime(stream_content_type: Option<String>, buffer: &[u8]) -> &'static str {
-    if let Some(ct) = stream_content_type {
-        let lower = ct.to_lowercase();
-        if lower.contains("png") {
-            return "image/png";
-        } else if lower.contains("icon") || lower.contains("ico") {
-            return "image/x-icon";
-        } else if lower.contains("jpeg") || lower.contains("jpg") {
-            return "image/jpeg";
-        } else if lower.contains("gif") {
-            return "image/gif";
-        } else if lower.contains("bmp") {
-            return "image/bmp";
-        } else if lower.contains("webp") {
-            return "image/webp";
-        } else if lower.contains("svg") {
-            return "image/svg+xml";
-        }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedToast {
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+    pub source_kind: NotificationSourceKind,
+    pub origin_host: Option<String>,
+    pub web_service: Option<String>,
+}
+
+pub fn extract_origin_host(raw: &str) -> Option<String> {
+    let mut s = raw
+        .trim()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';' | '·' | '•'
+            )
+        })
+        .trim();
+
+    let lower_prefix = s.to_ascii_lowercase();
+    if lower_prefix.starts_with("from ") || lower_prefix.starts_with("via ") {
+        let idx = s.find(' ').unwrap_or(0);
+        s = s[idx..].trim();
     }
 
-    if buffer.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if buffer.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
-    } else if buffer.starts_with(b"\x00\x00\x01\x00") {
-        "image/x-icon"
-    } else if buffer.starts_with(b"GIF8") {
-        "image/gif"
-    } else if buffer.starts_with(b"BM") {
-        "image/bmp"
-    } else if buffer.starts_with(b"RIFF") && buffer.len() > 12 && &buffer[8..12] == b"WEBP" {
-        "image/webp"
-    } else if buffer.starts_with(b"<svg") || buffer.starts_with(b"<?xml") {
-        "image/svg+xml"
+    let lower = s.to_ascii_lowercase();
+    let (had_scheme, rest) = if let Some(after) = lower.strip_prefix("https://") {
+        (true, after)
+    } else if let Some(after) = lower.strip_prefix("http://") {
+        (true, after)
     } else {
-        "image/png"
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
-#[cfg(target_os = "windows")]
-fn adler32(data: &[u8]) -> u32 {
-    let mut s1 = 1u32;
-    let mut s2 = 0u32;
-    for &b in data {
-        s1 = (s1 + b as u32) % 65521;
-        s2 = (s2 + s1) % 65521;
-    }
-    (s2 << 16) | s1
-}
-
-#[cfg(target_os = "windows")]
-fn png_chunk(chunk_type: &[u8; 4], payload: &[u8], out: &mut Vec<u8>) {
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(chunk_type);
-    out.extend_from_slice(payload);
-    let mut crc_buf = Vec::with_capacity(4 + payload.len());
-    crc_buf.extend_from_slice(chunk_type);
-    crc_buf.extend_from_slice(payload);
-    out.extend_from_slice(&crc32_ieee(&crc_buf).to_be_bytes());
-}
-
-#[cfg(target_os = "windows")]
-fn encode_rgba_png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
-    use base64::Engine;
-    if width == 0 || height == 0 || rgba.len() != (width as usize * height as usize * 4) {
-        return None;
-    }
-    // Check that the icon isn't completely transparent
-    if rgba.chunks_exact(4).all(|px| px[3] == 0) {
-        return None;
-    }
-
-    let stride = (width as usize) * 4;
-    let mut raw_scanlines = Vec::with_capacity((stride + 1) * height as usize);
-    for y in 0..height as usize {
-        raw_scanlines.push(0u8); // filter type 0 (None)
-        raw_scanlines.extend_from_slice(&rgba[y * stride..(y + 1) * stride]);
-    }
-
-    // Build stored-block zlib stream (no external compression dependency needed for small 32x32/48x48 icons)
-    let mut zlib = Vec::with_capacity(raw_scanlines.len() + 32);
-    zlib.push(0x78);
-    zlib.push(0x01);
-    let chunks = raw_scanlines.chunks(65535);
-    let total_chunks = chunks.len();
-    for (idx, block) in raw_scanlines.chunks(65535).enumerate() {
-        let is_last = idx + 1 == total_chunks;
-        zlib.push(if is_last { 0x01 } else { 0x00 });
-        let len = block.len() as u16;
-        zlib.extend_from_slice(&len.to_le_bytes());
-        zlib.extend_from_slice(&(!len).to_le_bytes());
-        zlib.extend_from_slice(block);
-    }
-    zlib.extend_from_slice(&adler32(&raw_scanlines).to_be_bytes());
-
-    let mut png = Vec::with_capacity(zlib.len() + 64);
-    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = 6; // RGBA
-    png_chunk(b"IHDR", &ihdr, &mut png);
-    png_chunk(b"IDAT", &zlib, &mut png);
-    png_chunk(b"IEND", &[], &mut png);
-
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
-    Some(format!("data:image/png;base64,{b64}"))
-}
-
-#[cfg(target_os = "windows")]
-fn hbitmap_to_png_data_url(hbm: windows_sys::Win32::Graphics::Gdi::HBITMAP) -> Option<String> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        (false, lower.as_str())
     };
 
-    if hbm.is_null() {
-        return None;
-    }
-
-    let mut bmp: BITMAP = unsafe { std::mem::zeroed() };
-    let got = unsafe {
-        GetObjectW(
-            hbm as _,
-            std::mem::size_of::<BITMAP>() as i32,
-            &mut bmp as *mut _ as *mut _,
-        )
-    };
-    if got == 0 || bmp.bmWidth <= 0 || bmp.bmHeight == 0 {
-        return None;
-    }
-
-    let w = bmp.bmWidth as u32;
-    let h = bmp.bmHeight.unsigned_abs();
-    if w > 256 || h > 256 {
-        return None;
-    }
-
-    let hdc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
-    if hdc.is_null() {
-        return None;
-    }
-
-    let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
-    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = w as i32;
-    bi.bmiHeader.biHeight = -(h as i32); // top-down
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-
-    let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
-    let lines = unsafe {
-        GetDIBits(
-            hdc,
-            hbm,
-            0,
-            h,
-            buf.as_mut_ptr() as *mut _,
-            &mut bi,
-            DIB_RGB_COLORS,
-        )
-    };
-    unsafe { DeleteDC(hdc) };
-    if lines == 0 {
-        return None;
-    }
-
-    // Convert BGRA -> RGBA in place
-    for px in buf.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-
-    encode_rgba_png_data_url(w, h, &buf)
-}
-
-#[cfg(target_os = "windows")]
-fn hicon_to_png_data_url(hicon: windows_sys::Win32::UI::WindowsAndMessaging::HICON) -> Option<String> {
-    use windows_sys::Win32::Graphics::Gdi::DeleteObject;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
-
-    if hicon.is_null() {
-        return None;
-    }
-
-    let mut info: ICONINFO = unsafe { std::mem::zeroed() };
-    if unsafe { GetIconInfo(hicon, &mut info) } == 0 {
-        return None;
-    }
-
-    let res = if !info.hbmColor.is_null() {
-        hbitmap_to_png_data_url(info.hbmColor)
+    let host_and_port = if had_scheme {
+        rest.split(['/', '?', '#']).next().unwrap_or("")
     } else {
-        None
+        rest
     };
 
-    unsafe {
-        if !info.hbmColor.is_null() {
-            DeleteObject(info.hbmColor as _);
-        }
-        if !info.hbmMask.is_null() {
-            DeleteObject(info.hbmMask as _);
-        }
-    }
-    res
-}
-
-#[cfg(target_os = "windows")]
-fn extract_icon_from_apps_folder(app_id: &str) -> Option<String> {
-    if !app_id.contains('!') {
-        return None;
-    }
-    use windows::Win32::Foundation::SIZE;
-    use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ};
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
-    use windows::core::HSTRING;
-
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let parsing = HSTRING::from(format!("shell:AppsFolder\\{}", app_id.trim()));
-        let factory: IShellItemImageFactory =
-            SHCreateItemFromParsingName(&parsing, None).ok()?;
-        let hbm = factory
-            .GetImage(SIZE { cx: 48, cy: 48 }, SIIGBF_ICONONLY)
-            .ok()?;
-        let res = hbitmap_to_png_data_url(hbm.0 as _);
-        let _ = DeleteObject(HGDIOBJ(hbm.0));
-        res
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn extract_icon_from_exe_path(exe_path: &str) -> Option<String> {
-    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
-    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
-
-    let wide: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut shfi: SHFILEINFOW = unsafe { std::mem::zeroed() };
-    let ok = unsafe {
-        SHGetFileInfoW(
-            wide.as_ptr(),
-            0,
-            &mut shfi,
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
-        )
-    };
-    if ok == 0 || shfi.hIcon.is_null() {
-        return None;
-    }
-    let res = hicon_to_png_data_url(shfi.hIcon);
-    unsafe { DestroyIcon(shfi.hIcon) };
-    res
-}
-
-#[cfg(target_os = "windows")]
-fn find_running_exe_for_app(app_id: &str, app_name: &str) -> Option<String> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    let host = match host_and_port.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.parse::<u16>().is_ok() => h,
+        _ => host_and_port,
     };
 
-    let trimmed_id = app_id.trim();
-    if (trimmed_id.contains('\\') || trimmed_id.contains('/'))
-        && trimmed_id.to_lowercase().ends_with(".exe")
-        && std::path::Path::new(trimmed_id).is_file()
+    let host = host.trim_end_matches('.');
+    if host.is_empty()
+        || host.len() > 253
+        || host.chars().any(char::is_whitespace)
+        || !host.contains('.')
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.starts_with('-')
+        || host.ends_with('-')
     {
-        return Some(trimmed_id.to_string());
-    }
-
-    let probe = format!("{} {}", app_id, app_name).to_lowercase();
-    let target_exe: Option<&str> = if probe.contains("chrome") {
-        Some("chrome.exe")
-    } else if probe.contains("brave") {
-        Some("brave.exe")
-    } else if probe.contains("msedge") || probe.contains("edge") {
-        Some("msedge.exe")
-    } else if probe.contains("firefox") {
-        Some("firefox.exe")
-    } else if probe.contains("antigravity") {
-        Some("antigravity.exe")
-    } else if probe.contains("discord") {
-        Some("discord.exe")
-    } else if probe.contains("whatsapp") {
-        Some("whatsapp")
-    } else if probe.contains("telegram") {
-        Some("telegram.exe")
-    } else if probe.contains("vivo") {
-        Some("vivo")
-    } else if probe.contains("settings") || probe.contains("immersivecontrolpanel") {
-        Some("systemsettings.exe")
-    } else if probe.contains("code") {
-        Some("code.exe")
-    } else {
-        None
-    };
-
-    let clean_name: String = app_name
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-        .to_lowercase();
-
-    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snap == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
         return None;
     }
 
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-    let mut found_path = None;
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return None;
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return None;
+        }
+    }
 
-    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
-        loop {
-            let end = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            let exe_name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+    let tld = labels.last()?;
+    let tld_ok = (tld.len() >= 2 && tld.len() <= 18 && tld.bytes().all(|b| b.is_ascii_lowercase()))
+        || (tld.len() > 4 && tld.starts_with("xn--"));
+    if !tld_ok {
+        return None;
+    }
 
-            let matched = if let Some(target) = target_exe {
-                exe_name == target || exe_name.contains(target)
-            } else if clean_name.len() >= 4 {
-                exe_name.trim_end_matches(".exe").contains(&clean_name)
-            } else {
-                false
-            };
+    Some(host.to_string())
+}
 
-            if matched {
-                let h_proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID) };
-                if !h_proc.is_null() {
-                    let mut img_buf = [0u16; 1024];
-                    let mut img_len = img_buf.len() as u32;
-                    if unsafe { QueryFullProcessImageNameW(h_proc, 0, img_buf.as_mut_ptr(), &mut img_len) } != 0 {
-                        found_path = Some(String::from_utf16_lossy(&img_buf[..img_len as usize]));
-                    }
-                    unsafe { CloseHandle(h_proc) };
-                    if found_path.is_some() {
-                        break;
-                    }
-                }
-            }
+fn is_generic_browser_label(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "chrome"
+            | "google chrome"
+            | "msedge"
+            | "microsoft edge"
+            | "edge"
+            | "brave"
+            | "brave browser"
+            | "firefox"
+            | "mozilla firefox"
+            | "opera"
+            | "vivaldi"
+            | "arc"
+    )
+}
 
-            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+pub fn classify_browser_vs_native(raw_app_name: &str, app_id: &str) -> bool {
+    let name_lower = raw_app_name.trim().to_ascii_lowercase();
+    let id_lower = app_id.trim().to_ascii_lowercase();
+
+    // Installed browser PWAs carry `_crx_` or `!pwa` with the site's own display name;
+    // keep them Native so they resolve their Windows Shell icon directly.
+    if (id_lower.contains("_crx_") || id_lower.contains("!pwa"))
+        && !is_generic_browser_label(&name_lower)
+    {
+        return false;
+    }
+
+    if is_generic_browser_label(&name_lower) {
+        return true;
+    }
+
+    let id_tokens: Vec<&str> = id_lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let id_is_browser = id_tokens.iter().any(|t| {
+        matches!(
+            *t,
+            "chrome" | "msedge" | "brave" | "firefox" | "opera" | "vivaldi" | "arc"
+        )
+    });
+
+    id_is_browser && !id_lower.contains("_crx_")
+}
+
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+pub fn resolve_web_service(host: &str) -> (String, Option<&'static str>) {
+    let h = host.trim().to_ascii_lowercase();
+    const CURATED: &[(&str, &str, &str)] = &[
+        ("music.youtube.com", "YouTube Music", "youtube_music"),
+        ("mail.google.com", "Gmail", "gmail"),
+        ("calendar.google.com", "Google Calendar", "google_calendar"),
+        ("drive.google.com", "Google Drive", "google_drive"),
+        ("docs.google.com", "Google Drive", "google_drive"),
+        ("meet.google.com", "Google Meet", "google_meet"),
+        ("gemini.google.com", "Gemini", "gemini"),
+        ("teams.microsoft.com", "Microsoft Teams", "teams"),
+        ("teams.live.com", "Microsoft Teams", "teams"),
+        ("outlook.live.com", "Outlook", "outlook"),
+        ("outlook.office.com", "Outlook", "outlook"),
+        ("outlook.office365.com", "Outlook", "outlook"),
+        ("outlook.com", "Outlook", "outlook"),
+        ("whatsapp.com", "WhatsApp", "whatsapp"),
+        ("discord.com", "Discord", "discord"),
+        ("discordapp.com", "Discord", "discord"),
+        ("claude.ai", "Claude", "claude"),
+        ("anthropic.com", "Claude", "claude"),
+        ("chatgpt.com", "ChatGPT", "chatgpt"),
+        ("openai.com", "ChatGPT", "chatgpt"),
+        ("telegram.org", "Telegram", "telegram"),
+        ("t.me", "Telegram", "telegram"),
+        ("slack.com", "Slack", "slack"),
+        ("youtube.com", "YouTube", "youtube"),
+        ("youtu.be", "YouTube", "youtube"),
+        ("github.com", "GitHub", "github"),
+        ("instagram.com", "Instagram", "instagram"),
+        ("linkedin.com", "LinkedIn", "linkedin"),
+        ("x.com", "X", "x"),
+        ("twitter.com", "X", "x"),
+        ("reddit.com", "Reddit", "reddit"),
+        ("spotify.com", "Spotify", "spotify"),
+        ("perplexity.ai", "Perplexity", "perplexity"),
+        ("notion.so", "Notion", "notion"),
+        ("notion.site", "Notion", "notion"),
+        ("linear.app", "Linear", "linear"),
+    ];
+
+    for &(domain, display, key) in CURATED {
+        if host_matches(&h, domain) {
+            return (display.to_string(), Some(key));
+        }
+    }
+
+    let stripped = h
+        .strip_prefix("www.")
+        .or_else(|| h.strip_prefix("web."))
+        .or_else(|| h.strip_prefix("app."))
+        .or_else(|| h.strip_prefix("m."))
+        .unwrap_or(&h);
+
+    let core = stripped.split('.').next().unwrap_or(stripped);
+    let mut chars = core.chars();
+    let display = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => h,
+    };
+    (display, None)
+}
+
+pub fn parse_toast_elements(
+    raw_app_name: &str,
+    app_id: &str,
+    elements: &[(String, bool)],
+) -> ParsedToast {
+    let is_browser = classify_browser_vs_native(raw_app_name, app_id);
+
+    if is_browser {
+        let mut attribution: Option<(usize, String)> = None;
+
+        for (idx, (text, is_attr)) in elements.iter().enumerate() {
+            if *is_attr
+                && let Some(host) = extract_origin_host(text)
+            {
+                attribution = Some((idx, host));
                 break;
             }
         }
-    }
 
-    unsafe { CloseHandle(snap) };
-    found_path
-}
-
-#[cfg(target_os = "windows")]
-fn get_app_icon_base64(
-    app_key: &str,
-    app_id: &str,
-    app_name: &str,
-    display_info: &Option<windows::ApplicationModel::AppDisplayInfo>,
-) -> Option<String> {
-    static APP_ICON_CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-
-    let mut cache_guard = APP_ICON_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let cache = cache_guard.get_or_insert_with(HashMap::new);
-
-    if let Some(cached) = cache.get(app_key) {
-        return Some(cached.clone());
-    }
-
-    let from_winrt = (|| {
-        use base64::Engine;
-        let d_info = display_info.as_ref()?;
-
-        // Attempt retrieval across standard Windows asset target sizes: 64x64, 48x48, 32x32
-        let sizes = [
-            windows::Foundation::Size {
-                Width: 64.0,
-                Height: 64.0,
-            },
-            windows::Foundation::Size {
-                Width: 48.0,
-                Height: 48.0,
-            },
-            windows::Foundation::Size {
-                Width: 32.0,
-                Height: 32.0,
-            },
-        ];
-
-        let mut stream_opt = None;
-        for size in sizes {
-            if let Ok(logo_ref) = d_info.GetLogo(size) {
-                if let Ok(stream_op) = logo_ref.OpenReadAsync() {
-                    if let Ok(stream) = stream_op.join() {
-                        let stream_size = stream.Size().unwrap_or(0);
-                        if stream_size > 0 && stream_size <= 2 * 1024 * 1024 {
-                            stream_opt = Some((stream, stream_size));
-                            break;
-                        }
-                    }
-                }
-            }
+        if attribution.is_none()
+            && elements.len() >= 2
+            && let Some((last_idx, (last_text, _))) = elements
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(idx, (t, _))| *idx >= 1 && !t.trim().is_empty())
+            && let Some(host) = extract_origin_host(last_text)
+        {
+            attribution = Some((last_idx, host));
         }
 
-        let (stream, size) = stream_opt?;
-        let content_type = stream.ContentType().ok().map(|h| h.to_string());
-        let reader = windows::Storage::Streams::DataReader::CreateDataReader(&stream).ok()?;
-        reader.LoadAsync(size as u32).ok()?.join().ok()?;
-        let mut buffer = vec![0u8; size as usize];
-        reader.ReadBytes(&mut buffer).ok()?;
+        if let Some((attr_idx, host)) = attribution {
+            let remaining: Vec<String> = elements
+                .iter()
+                .enumerate()
+                .filter(|(idx, (t, _))| *idx != attr_idx && !t.trim().is_empty())
+                .map(|(_, (t, _))| t.trim().to_string())
+                .collect();
 
-        let mime = detect_image_mime(content_type, &buffer);
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&buffer);
-        Some(format!("data:{mime};base64,{b64}"))
-    })();
+            let (app_name, web_svc) = resolve_web_service(&host);
+            let title = remaining.first().cloned().unwrap_or_default();
+            let body = if remaining.len() > 1 {
+                remaining[1..].join(" · ")
+            } else {
+                String::new()
+            };
 
-    let loaded = from_winrt
-        .or_else(|| extract_icon_from_apps_folder(app_id))
-        .or_else(|| {
-            find_running_exe_for_app(app_id, app_name)
-                .and_then(|exe| extract_icon_from_exe_path(&exe))
-        });
-
-    if let Some(ref icon_data) = loaded {
-        cache.insert(app_key.to_string(), icon_data.clone());
+            return ParsedToast {
+                app_name,
+                title,
+                body,
+                source_kind: NotificationSourceKind::Web,
+                origin_host: Some(host),
+                web_service: web_svc.map(str::to_string),
+            };
+        }
     }
-    loaded
+
+    let non_empty: Vec<String> = elements
+        .iter()
+        .map(|(t, _)| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    let title = non_empty.first().cloned().unwrap_or_default();
+    let body = if non_empty.len() > 1 {
+        non_empty[1..].join(" · ")
+    } else {
+        String::new()
+    };
+
+    ParsedToast {
+        app_name: raw_app_name.to_string(),
+        title,
+        body,
+        source_kind: NotificationSourceKind::Native,
+        origin_host: None,
+        web_service: None,
+    }
 }
 
 fn is_priority_notification(app_name: &str, app_id: &str, title: &str, body: &str) -> bool {
@@ -696,6 +589,7 @@ fn is_priority_notification(app_name: &str, app_id: &str, title: &str, body: &st
 
 fn fetch_notifications_internal(
     dismissed_store: &Arc<Mutex<HashMap<u32, u64>>>,
+    privacy_mode: bool,
 ) -> NotificationSnapshot {
     #[cfg(target_os = "windows")]
     {
@@ -793,7 +687,7 @@ fn fetch_notifications_internal(
 
                 let app_info = user_notif.AppInfo().ok();
                 let display_info = app_info.as_ref().and_then(|a| a.DisplayInfo().ok());
-                let mut app_name = display_info
+                let raw_app_name = display_info
                     .as_ref()
                     .and_then(|d| d.DisplayName().ok())
                     .map(|h| h.to_string())
@@ -818,141 +712,49 @@ fn fetch_notifications_internal(
                     Err(_) => now_ms,
                 };
 
-                let mut title = String::new();
-                let mut body = String::new();
+                let mut raw_elements: Vec<(String, bool)> = Vec::new();
 
-                if let Ok(notif) = user_notif.Notification() {
-                    if let Ok(visual) = notif.Visual() {
-                        if let Ok(bindings) = visual.Bindings() {
-                            let b_count = bindings.Size().unwrap_or(0);
-                            for b_idx in 0..b_count {
-                                if let Ok(binding) = bindings.GetAt(b_idx) {
-                                    if let Ok(text_elements) = binding.GetTextElements() {
-                                        let t_count = text_elements.Size().unwrap_or(0);
-                                        for t_idx in 0..t_count {
-                                            if let Ok(t_elem) = text_elements.GetAt(t_idx) {
-                                                if let Ok(text_h) = t_elem.Text() {
-                                                    let text_str = text_h.to_string();
-                                                    if title.is_empty() {
-                                                        title = text_str;
-                                                    } else if body.is_empty() {
-                                                        body = text_str;
-                                                    } else {
-                                                        let lower_str = text_str.to_lowercase();
-                                                        let is_browser = {
-                                                            let lower_app = app_name.to_lowercase();
-                                                            lower_app.contains("chrome")
-                                                                || lower_app.contains("edge")
-                                                                || lower_app.contains("brave")
-                                                                || lower_app.contains("firefox")
-                                                                || lower_app.contains("opera")
-                                                                || lower_app.contains("browser")
-                                                        };
-
-                                                        let web_brand = if lower_str.contains("whatsapp") {
-                                                            Some("WhatsApp".to_string())
-                                                        } else if lower_str.contains("telegram") || lower_str.contains("t.me") {
-                                                            Some("Telegram".to_string())
-                                                        } else if lower_str.contains("discord") {
-                                                            Some("Discord".to_string())
-                                                        } else if lower_str.contains("gmail") || lower_str.contains("mail.google") {
-                                                            Some("Gmail".to_string())
-                                                        } else if lower_str.contains("calendar.google") {
-                                                            Some("Google Calendar".to_string())
-                                                        } else if lower_str.contains("drive.google") || lower_str.contains("docs.google") {
-                                                            Some("Google Drive".to_string())
-                                                        } else if lower_str.contains("meet.google") {
-                                                            Some("Google Meet".to_string())
-                                                        } else if lower_str.contains("instagram") {
-                                                            Some("Instagram".to_string())
-                                                        } else if lower_str.contains("music.youtube") || lower_str.contains("youtube music") {
-                                                            Some("YouTube Music".to_string())
-                                                        } else if lower_str.contains("youtube") {
-                                                            Some("YouTube".to_string())
-                                                        } else if lower_str.contains("github") {
-                                                            Some("GitHub".to_string())
-                                                        } else if lower_str.contains("linkedin") {
-                                                            Some("LinkedIn".to_string())
-                                                        } else if lower_str.contains("chatgpt") || lower_str.contains("openai") {
-                                                            Some("ChatGPT".to_string())
-                                                        } else if lower_str.contains("claude.ai") || lower_str.contains("claude") {
-                                                            Some("Claude".to_string())
-                                                        } else if lower_str.contains("deepseek") {
-                                                            Some("DeepSeek".to_string())
-                                                        } else if lower_str.contains("gemini.google") {
-                                                            Some("Gemini".to_string())
-                                                        } else if lower_str.contains("perplexity") {
-                                                            Some("Perplexity".to_string())
-                                                        } else if lower_str.contains("facebook") || lower_str.contains("fb.com") {
-                                                            Some("Facebook".to_string())
-                                                        } else if lower_str.contains("x.com") || lower_str.contains("twitter") {
-                                                            Some("X".to_string())
-                                                        } else if lower_str.contains("reddit") {
-                                                            Some("Reddit".to_string())
-                                                        } else if lower_str.contains("spotify") {
-                                                            Some("Spotify".to_string())
-                                                        } else if lower_str.contains("slack") {
-                                                            Some("Slack".to_string())
-                                                        } else if lower_str.contains("teams") {
-                                                            Some("Microsoft Teams".to_string())
-                                                        } else if lower_str.contains("outlook") || lower_str.contains("office.com") || lower_str.contains("live.com") {
-                                                            Some("Outlook".to_string())
-                                                        } else {
-                                                            None
-                                                        };
-
-                                                        if let Some(brand) = web_brand {
-                                                            if is_browser {
-                                                                app_name = brand;
-                                                            }
-                                                        } else if lower_str.starts_with("http")
-                                                            || lower_str.contains(".com")
-                                                            || lower_str.contains(".org")
-                                                            || lower_str.contains(".net")
-                                                            || lower_str.contains(".app")
-                                                            || lower_str.contains(".io")
-                                                            || lower_str.contains(".dev")
-                                                            || lower_str.contains(".in")
-                                                            || lower_str.contains(".edu")
-                                                        {
-                                                            // Extract clean site domain name for browser notifications so UIA tab matching can find the site tab
-                                                            if is_browser {
-                                                                let host = lower_str
-                                                                    .trim_start_matches("https://")
-                                                                    .trim_start_matches("http://")
-                                                                    .split('/')
-                                                                    .next()
-                                                                    .unwrap_or("")
-                                                                    .split(':')
-                                                                    .next()
-                                                                    .unwrap_or("");
-                                                                let parts: Vec<&str> = host
-                                                                    .split('.')
-                                                                    .filter(|p| !p.is_empty() && *p != "www" && *p != "web" && *p != "app" && *p != "m")
-                                                                    .collect();
-                                                                if let Some(&domain_core) = parts.first() {
-                                                                    if domain_core.len() >= 3 {
-                                                                        let mut chars = domain_core.chars();
-                                                                        if let Some(first) = chars.next() {
-                                                                            app_name = first.to_uppercase().collect::<String>() + chars.as_str();
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        } else {
-                                                            body.push_str(" · ");
-                                                            body.push_str(&text_str);
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                if let Ok(notif) = user_notif.Notification()
+                    && let Ok(visual) = notif.Visual()
+                    && let Ok(bindings) = visual.Bindings()
+                {
+                    let b_count = bindings.Size().unwrap_or(0);
+                    for b_idx in 0..b_count {
+                        if let Ok(binding) = bindings.GetAt(b_idx)
+                            && let Ok(text_elements) = binding.GetTextElements()
+                        {
+                            let t_count = text_elements.Size().unwrap_or(0);
+                            for t_idx in 0..t_count {
+                                if let Ok(t_elem) = text_elements.GetAt(t_idx)
+                                    && let Ok(text_h) = t_elem.Text()
+                                {
+                                    let is_attribution = t_elem
+                                        .Hints()
+                                        .ok()
+                                        .and_then(|hints| {
+                                            hints
+                                                .Lookup(&windows_core::HSTRING::from(
+                                                    "placement",
+                                                ))
+                                                .ok()
+                                        })
+                                        .map(|val| {
+                                            val.to_string()
+                                                .eq_ignore_ascii_case("attribution")
+                                        })
+                                        .unwrap_or(false);
+                                    raw_elements
+                                        .push((text_h.to_string(), is_attribution));
                                 }
                             }
                         }
                     }
                 }
+
+                let parsed = parse_toast_elements(&raw_app_name, &app_id, &raw_elements);
+                let mut title = parsed.title;
+                let body = parsed.body;
+                let app_name = parsed.app_name;
 
                 if title.is_empty() && body.is_empty() {
                     continue;
@@ -964,12 +766,11 @@ fn fetch_notifications_internal(
 
                 let is_critical = is_priority_notification(&app_name, &app_id, &title, &body);
 
-                // Check for action buttons
                 let actions = vec![
                     NotificationAction {
                         id: "open".to_string(),
                         label: "Open".to_string(),
-                        is_supported: false, // Windows does not expose toast activation broker to unpackaged Win32 listeners
+                        is_supported: true,
                     },
                     NotificationAction {
                         id: "dismiss".to_string(),
@@ -978,25 +779,51 @@ fn fetch_notifications_internal(
                     },
                 ];
 
-                let app_key = if !app_id.is_empty() {
-                    format!("{app_id}|{app_name}")
-                } else {
-                    app_name.clone()
+                let icon_key = match parsed.source_kind {
+                    NotificationSourceKind::Native => {
+                        crate::services::icon_resolver::resolve_native_app_icon_key(
+                            &app_id,
+                            &app_name,
+                            &display_info,
+                        )
+                    }
+                    NotificationSourceKind::Web => {
+                        if parsed.web_service.is_none() {
+                            parsed.origin_host.as_deref().and_then(|host| {
+                                crate::services::icon_resolver::resolve_web_favicon_key(
+                                    host,
+                                    privacy_mode,
+                                )
+                            })
+                        } else {
+                            None
+                        }
+                    }
                 };
-                let app_icon = get_app_icon_base64(&app_key, &app_id, &app_name, &display_info);
 
                 items.push(NotificationItem {
                     id,
                     app_name,
                     app_id,
-                    title,
-                    body,
+                    title: title.clone(),
+                    body: body.clone(),
                     timestamp_ms,
                     is_critical,
                     count: 1,
                     actions,
-                    app_icon,
+                    app_icon: None,
                     underlying_ids: vec![id],
+                    messages: vec![NotificationMessageEntry {
+                        id,
+                        title,
+                        body,
+                        timestamp_ms,
+                        is_critical,
+                    }],
+                    source_kind: parsed.source_kind,
+                    origin_host: parsed.origin_host,
+                    web_service: parsed.web_service,
+                    icon_key,
                 });
             }
         }
@@ -1022,20 +849,38 @@ pub fn process_notification_items(
         }
     });
 
-    // Group repeated notifications from the same application
+    // Group repeated notifications from the same application (keeping all individual messages per app)
     let mut grouped_items: Vec<NotificationItem> = Vec::new();
-    for item in items {
+    for mut item in items {
+        if item.messages.is_empty() {
+            item.messages.push(NotificationMessageEntry {
+                id: item.id,
+                title: item.title.clone(),
+                body: item.body.clone(),
+                timestamp_ms: item.timestamp_ms,
+                is_critical: item.is_critical,
+            });
+        }
         if let Some(existing) = grouped_items.iter_mut().find(|g| {
             let same_display_name = g.app_name.eq_ignore_ascii_case(&item.app_name);
             let same_app_id = g.app_id.is_empty()
                 || item.app_id.is_empty()
                 || g.app_id.eq_ignore_ascii_case(&item.app_id);
-            same_display_name && same_app_id && g.is_critical == item.is_critical
+            let same_source = g.source_kind == item.source_kind && g.origin_host == item.origin_host;
+            same_display_name && same_app_id && same_source
         })
         {
             existing.count += 1;
+            existing.is_critical |= item.is_critical;
             existing.underlying_ids.extend(item.underlying_ids);
-            // If newer, update title & body
+            for msg in item.messages {
+                if !existing.messages.iter().any(|m| m.id == msg.id) {
+                    existing.messages.push(msg);
+                }
+            }
+            existing.messages.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            existing.messages.truncate(12);
+            // If newer, update headline title & body
             if item.timestamp_ms > existing.timestamp_ms {
                 existing.title = item.title;
                 existing.body = item.body;
@@ -1045,7 +890,18 @@ pub fn process_notification_items(
             if existing.app_icon.is_none() && item.app_icon.is_some() {
                 existing.app_icon = item.app_icon;
             }
+            if existing.icon_key.is_none() && item.icon_key.is_some() {
+                existing.icon_key = item.icon_key;
+            }
+            if existing.web_service.is_none() && item.web_service.is_some() {
+                existing.web_service = item.web_service;
+            }
+            if existing.origin_host.is_none() && item.origin_host.is_some() {
+                existing.origin_host = item.origin_host;
+            }
         } else {
+            item.messages.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            item.messages.truncate(12);
             grouped_items.push(item);
         }
     }
@@ -1120,14 +976,24 @@ pub fn apply_filtering_and_privacy(
     }
 
     // Apply Privacy Mode if enabled: redact title and body
-    if config.privacy_mode {
+    // Older saved configs only have `privacy_mode`; keep those redacted everywhere.
+    // The new previews-only choice keeps full content available in the expanded inbox.
+    if config.privacy_mode && config.notification_privacy_scope != "previews_only" {
         for item in &mut snapshot.notifications {
             item.title = item.app_name.clone();
             item.body = "New notification".to_string();
+            for msg in &mut item.messages {
+                msg.title = item.app_name.clone();
+                msg.body = "New notification".to_string();
+            }
         }
         if let Some(ref mut active) = snapshot.active_notification {
             active.title = active.app_name.clone();
             active.body = "New notification".to_string();
+            for msg in &mut active.messages {
+                msg.title = active.app_name.clone();
+                msg.body = "New notification".to_string();
+            }
         }
     }
 
@@ -1172,6 +1038,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![1],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 2,
@@ -1185,6 +1056,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: Some("data:image/png;base64,mock".to_string()),
                 underlying_ids: vec![2],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
         ];
 
@@ -1216,6 +1092,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![i],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             });
         }
         // Add 1 critical timer alert
@@ -1231,6 +1112,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: None,
             underlying_ids: vec![99],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         });
 
         let snap = process_notification_items(items, 15000, "allowed".to_string());
@@ -1290,6 +1176,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: Some("data:image/png;base64,edge_logo".to_string()),
             underlying_ids: vec![55],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         };
 
         let snap = process_notification_items(vec![edge_notif], 6000, "allowed".to_string());
@@ -1312,6 +1203,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: None,
             underlying_ids: vec![1],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         };
         let second = NotificationItem {
             id: 2,
@@ -1344,6 +1240,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: None,
             underlying_ids: vec![1],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         };
 
         let blocked_item = NotificationItem {
@@ -1358,6 +1259,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: None,
             underlying_ids: vec![2],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         };
 
         let snapshot = NotificationSnapshot {
@@ -1399,6 +1305,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: None,
             underlying_ids: vec![10],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         };
 
         let snapshot = NotificationSnapshot {
@@ -1412,12 +1323,21 @@ mod tests {
         // 1. With Privacy Mode ENABLED: title is app name, body is generic label
         let mut private_config = AppConfig::default();
         private_config.privacy_mode = true;
+        private_config.notification_privacy_scope = "everywhere".to_string();
 
         let redacted = apply_filtering_and_privacy(snapshot.clone(), &private_config);
         assert_eq!(redacted.notifications[0].title, "Signal");
         assert_eq!(redacted.notifications[0].body, "New notification");
         assert_eq!(redacted.active_notification.as_ref().unwrap().title, "Signal");
         assert_eq!(redacted.active_notification.as_ref().unwrap().body, "New notification");
+
+        // Preview-only privacy keeps the inbox copy available while the compact preview is redacted in the UI.
+        let mut preview_only_config = AppConfig::default();
+        preview_only_config.privacy_mode = true;
+        preview_only_config.notification_privacy_scope = "previews_only".to_string();
+        let inbox_visible = apply_filtering_and_privacy(snapshot.clone(), &preview_only_config);
+        assert_eq!(inbox_visible.notifications[0].title, "Secret Contact");
+        assert_eq!(inbox_visible.notifications[0].body, "Top secret private message content");
 
         // 2. With Privacy Mode DISABLED: normal details shown
         let mut normal_config = AppConfig::default();
@@ -1446,6 +1366,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![101],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 102,
@@ -1459,6 +1384,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![102],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 103,
@@ -1472,6 +1402,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![103],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
         ];
 
@@ -1521,6 +1456,11 @@ mod tests {
             actions: Vec::new(),
             app_icon: None,
             underlying_ids: vec![104],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+            messages: Vec::new(),
         });
 
         let unsuppressed_poll3: Vec<NotificationItem> = poll3_raw
@@ -1550,6 +1490,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![1],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 2,
@@ -1563,6 +1508,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![2],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 3,
@@ -1576,6 +1526,11 @@ mod tests {
                 actions: Vec::new(),
                 app_icon: None,
                 underlying_ids: vec![3],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: None,
+                messages: Vec::new(),
             },
         ];
 
@@ -1610,6 +1565,237 @@ mod tests {
             status == "allowed" || status == "denied" || status == "unspecified" || status == "unsupported",
             "Access status must be one of the known values"
         );
+    }
+
+    #[test]
+    fn empty_body_web_notifications_detect_origin_host_without_swallowing_into_body() {
+        let claude = parse_toast_elements(
+            "Brave",
+            "Brave",
+            &[("Claude finished responding".to_string(), false), ("claude.ai".to_string(), true)],
+        );
+        assert_eq!(claude.source_kind, NotificationSourceKind::Web);
+        assert_eq!(claude.origin_host.as_deref(), Some("claude.ai"));
+        assert_eq!(claude.web_service.as_deref(), Some("claude"));
+        assert_eq!(claude.app_name, "Claude");
+        assert_eq!(claude.title, "Claude finished responding");
+        assert_eq!(claude.body, "");
+
+        let gemini = parse_toast_elements(
+            "Microsoft Edge",
+            "MSEdge",
+            &[
+                ("Gemini".to_string(), false),
+                ("".to_string(), false),
+                ("gemini.google.com".to_string(), false),
+            ],
+        );
+        assert_eq!(gemini.source_kind, NotificationSourceKind::Web);
+        assert_eq!(gemini.origin_host.as_deref(), Some("gemini.google.com"));
+        assert_eq!(gemini.web_service.as_deref(), Some("gemini"));
+        assert_eq!(gemini.app_name, "Gemini");
+        assert_eq!(gemini.body, "");
+    }
+
+    #[test]
+    fn web_whatsapp_and_discord_stay_separate_by_origin_host_and_preserve_app_id() {
+        let wa = parse_toast_elements(
+            "Google Chrome",
+            "Chrome",
+            &[
+                ("Mom".to_string(), false),
+                ("Dinner at 8".to_string(), false),
+                ("web.whatsapp.com".to_string(), true),
+            ],
+        );
+        let dc = parse_toast_elements(
+            "Google Chrome",
+            "Chrome",
+            &[
+                ("#general".to_string(), false),
+                ("New ping".to_string(), false),
+                ("discord.com".to_string(), true),
+            ],
+        );
+        let claude = parse_toast_elements(
+            "Google Chrome",
+            "Chrome",
+            &[("Claude".to_string(), false), ("claude.ai".to_string(), true)],
+        );
+
+        assert_eq!(wa.source_kind, NotificationSourceKind::Web);
+        assert_eq!(wa.origin_host.as_deref(), Some("web.whatsapp.com"));
+        assert_eq!(wa.web_service.as_deref(), Some("whatsapp"));
+        assert_eq!(dc.web_service.as_deref(), Some("discord"));
+
+        let claude_item = NotificationItem {
+            id: 1,
+            app_name: claude.app_name,
+            app_id: "Chrome".to_string(),
+            title: claude.title,
+            body: claude.body,
+            timestamp_ms: 1000,
+            is_critical: false,
+            count: 1,
+            actions: Vec::new(),
+            app_icon: None,
+            underlying_ids: vec![1],
+            source_kind: claude.source_kind,
+            origin_host: claude.origin_host,
+            web_service: claude.web_service,
+            icon_key: None,
+            messages: Vec::new(),
+        };
+        let wa_item = NotificationItem {
+            id: 2,
+            app_name: wa.app_name,
+            app_id: "Chrome".to_string(),
+            title: wa.title,
+            body: wa.body,
+            timestamp_ms: 2000,
+            is_critical: false,
+            count: 1,
+            actions: Vec::new(),
+            app_icon: None,
+            underlying_ids: vec![2],
+            source_kind: wa.source_kind,
+            origin_host: wa.origin_host,
+            web_service: wa.web_service,
+            icon_key: None,
+            messages: Vec::new(),
+        };
+
+        let snap = process_notification_items(vec![claude_item, wa_item], 2500, "allowed".to_string());
+        assert_eq!(snap.total_count, 2);
+        assert_eq!(snap.notifications[0].origin_host.as_deref(), Some("web.whatsapp.com"));
+        assert_eq!(snap.notifications[1].origin_host.as_deref(), Some("claude.ai"));
+    }
+
+    #[test]
+    fn serialized_snapshot_with_20_notifications_is_under_20kb() {
+        let mut items = Vec::new();
+        for i in 1..=20u32 {
+            let key = crate::services::icon_resolver::register_icon_data_url(
+                "native",
+                &format!("app{i}"),
+                format!("data:image/png;base64,{}", "A".repeat(4096)),
+            );
+            items.push(NotificationItem {
+                id: i,
+                app_name: format!("App {i}"),
+                app_id: format!("com.example.app{i}"),
+                title: format!("Sender {i}"),
+                body: format!("Notification body text {i}"),
+                timestamp_ms: i as u64 * 1000,
+                is_critical: false,
+                count: 1,
+                actions: Vec::new(),
+                app_icon: None,
+                underlying_ids: vec![i],
+                source_kind: NotificationSourceKind::Native,
+                origin_host: None,
+                web_service: None,
+                icon_key: Some(key),
+                messages: Vec::new(),
+            });
+        }
+        let snap = process_notification_items(items, 25_000, "allowed".to_string());
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(json.len() < 20_000, "snapshot json too large: {} bytes", json.len());
+    }
+
+    #[test]
+    fn native_apps_are_immune_to_brand_words_and_domains_in_body() {
+        let antigravity = parse_toast_elements(
+            "Antigravity",
+            "Antigravity",
+            &[
+                ("Task complete".to_string(), false),
+                ("Check claude.ai and our teams radio.in update".to_string(), false),
+                ("claude.ai".to_string(), false),
+            ],
+        );
+        assert_eq!(antigravity.source_kind, NotificationSourceKind::Native);
+        assert_eq!(antigravity.app_name, "Antigravity");
+        assert_eq!(antigravity.origin_host, None);
+        assert_eq!(antigravity.web_service, None);
+
+        let discord = parse_toast_elements(
+            "Discord",
+            "com.squirrel.Discord.Discord",
+            &[("Alice".to_string(), false), ("Look at teams.microsoft.com".to_string(), false)],
+        );
+        assert_eq!(discord.source_kind, NotificationSourceKind::Native);
+        assert_eq!(discord.app_name, "Discord");
+        assert_eq!(discord.origin_host, None);
+    }
+
+    #[test]
+    fn installed_pwa_stays_native_and_prose_line_is_not_parsed_as_domain() {
+        let pwa = parse_toast_elements(
+            "Claude",
+            "Chrome._crx_fmpnliohjhemenmnlpbfagaolkdacoja",
+            &[("Reply ready".to_string(), false), ("claude.ai".to_string(), true)],
+        );
+        assert_eq!(pwa.source_kind, NotificationSourceKind::Native);
+        assert_eq!(pwa.app_name, "Claude");
+        assert_eq!(pwa.origin_host, None);
+
+        let browser_prose = parse_toast_elements(
+            "Google Chrome",
+            "Chrome",
+            &[
+                ("Alice".to_string(), false),
+                ("Hey are you free?".to_string(), false),
+            ],
+        );
+        assert_eq!(browser_prose.source_kind, NotificationSourceKind::Native);
+        assert_eq!(browser_prose.origin_host, None);
+        assert_eq!(browser_prose.body, "Hey are you free?");
+    }
+
+    #[test]
+    fn preserves_individual_messages_per_app_and_single_dismiss_keeps_siblings() {
+        let manager = NotificationManager::new();
+        let make = |id: u32, title: &str, body: &str, ts: u64, crit: bool| NotificationItem {
+            id,
+            app_name: "WhatsApp".to_string(),
+            app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+            timestamp_ms: ts,
+            is_critical: crit,
+            count: 1,
+            actions: Vec::new(),
+            app_icon: None,
+            underlying_ids: vec![id],
+            messages: vec![NotificationMessageEntry {
+                id,
+                title: title.to_string(),
+                body: body.to_string(),
+                timestamp_ms: ts,
+                is_critical: crit,
+            }],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+        };
+
+        let raw = vec![
+            make(11, "Alice", "Hey", 1000, false),
+            make(12, "Bob", "Urgent call", 2000, true),
+        ];
+        let snap = process_notification_items(raw.clone(), 2500, "allowed".to_string());
+        assert_eq!(snap.total_count, 1);
+        assert_eq!(snap.notifications[0].messages.len(), 2);
+        assert_eq!(snap.notifications[0].messages[0].id, 12);
+        assert_eq!(snap.notifications[0].messages[1].id, 11);
+
+        manager.dismiss_single_notification(12);
+        let dismissed = manager.dismissed_ids.lock().unwrap();
+        assert!(dismissed.contains_key(&12));
+        assert!(!dismissed.contains_key(&11));
     }
 }
 

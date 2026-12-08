@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { AppConfig, AppConfigSchema } from "../types/config";
 import { MemoryReport } from "../types/telemetry";
 import { MediaSessionSnapshot, MediaSourceInfo } from "../types/media";
-import { NotificationSnapshot, PrivacyState } from "../types/notifications";
+import { ActivationOutcome, NotificationSnapshot, PrivacyState } from "../types/notifications";
+
+const notificationIconCache = new Map<string, Promise<string | null>>();
 import { ReminderItem } from "../types/reminders";
 import { HardwareMetrics, MemoryCleanResult } from "../types/hardware";
 import { ShelfItem } from "../types/shelf";
@@ -56,22 +58,36 @@ export const ipc = {
       | "notification_hover"
       | "expanded"
       | "drag_targets"
-      | "suppressed"
+      | "suppressed",
+    widthOverride?: number | null,
+    heightOverride?: number | null
   ): Promise<void> => {
     // Compact-family states carry the live pill width so the native hit region hugs the capsule.
     const isCompactFamily =
       state === "compact" || state === "compact_alert" || state === "compact_dual";
     return invoke<void>("set_island_state", {
       state,
-      width: isCompactFamily ? compactWidthHint : null,
+      width: widthOverride ?? (isCompactFamily ? compactWidthHint : null),
+      height: heightOverride ?? null,
     });
   },
 
   updateIslandRegion: async (
-    state: "compact" | "compact_alert" | "compact_dual",
-    width: number
+    state:
+      | "compact"
+      | "compact_alert"
+      | "compact_dual"
+      | "notification"
+      | "notification_hover"
+      | "expanded",
+    width?: number | null,
+    height?: number | null
   ): Promise<void> => {
-    return invoke<void>("update_island_region", { state, width });
+    return invoke<void>("update_island_region", {
+      state,
+      width: width ?? null,
+      height: height ?? null,
+    });
   },
 
   showContextMenu: async (): Promise<boolean> => {
@@ -102,6 +118,25 @@ export const ipc = {
     return invoke<NotificationSnapshot>("get_notification_state");
   },
 
+  getNotificationIcon: async (key: string): Promise<string | null> => {
+    const existing = notificationIconCache.get(key);
+    if (existing) {
+      return existing;
+    }
+    if (notificationIconCache.size >= 128) {
+      const oldestKey = notificationIconCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        notificationIconCache.delete(oldestKey);
+      }
+    }
+    const pending = invoke<string | null>("get_notification_icon", { key }).catch(() => {
+      notificationIconCache.delete(key);
+      return null;
+    });
+    notificationIconCache.set(key, pending);
+    return pending;
+  },
+
   getNotificationAccessStatus: async (): Promise<string> => {
     return invoke<string>("get_notification_access_status");
   },
@@ -112,6 +147,10 @@ export const ipc = {
 
   dismissNotification: async (id: number): Promise<void> => {
     return invoke<void>("dismiss_notification", { id });
+  },
+
+  dismissNotificationMessage: async (id: number): Promise<void> => {
+    return invoke<void>("dismiss_notification_message", { id });
   },
 
   clearAllNotifications: async (): Promise<void> => {
@@ -243,13 +282,21 @@ export const ipc = {
   activateAppSource: async (
     appId: string,
     appName: string,
-    titleHint?: string | null
+    titleHint?: string | null,
+    originHost?: string | null,
+    sourceKind?: "native" | "web" | null
   ): Promise<boolean> => {
     return invoke<boolean>("activate_app_source", {
       appId,
       appName,
       titleHint: titleHint ?? null,
+      originHost: originHost ?? null,
+      sourceKind: sourceKind ?? null,
     });
+  },
+
+  activateNotification: async (id: number): Promise<ActivationOutcome> => {
+    return invoke<ActivationOutcome>("activate_notification", { id });
   },
 
   revealDiagnosticLog: async (): Promise<string> => {

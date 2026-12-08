@@ -2,18 +2,19 @@ pub mod commands;
 pub mod services;
 
 use commands::{
-    activate_app_source, add_reminder, add_shelf_item, clear_all_notifications,
+    activate_app_source, activate_notification, add_reminder, add_shelf_item, clear_all_notifications,
     clear_imported_calendar, clear_local_data, clear_shelf, close_settings_window,
-    copy_files_to_clipboard, delete_reminder, dismiss_notification, free_up_memory, get_config,
+    copy_files_to_clipboard, delete_reminder, dismiss_notification, dismiss_notification_message,
+    free_up_memory, get_config,
     get_hardware_metrics, get_live_backdrop, get_media_sources, get_media_state,
-    get_memory_metrics, get_notification_access_status, get_notification_state, get_privacy_state,
-    get_reminders, get_shelf_items, get_weather, handle_file_drop, hide_island_window, media_seek,
-    media_send_command, open_external_url, open_settings_window, open_shelf_file,
-    pick_and_import_calendar, pick_shelf_file, pin_media_source, remove_shelf_item,
-    request_notification_access, reveal_diagnostic_log, save_config, save_dropped_web_asset,
-    send_files_to_onedrive, set_island_state, share_files, show_context_menu,
-    show_shelf_file_in_folder, start_shelf_file_drag, toggle_reminder, trigger_privacy_test,
-    update_island_region, MediaState,
+    get_memory_metrics, get_notification_access_status, get_notification_icon,
+    get_notification_state, get_privacy_state, get_reminders, get_shelf_items, get_weather,
+    handle_file_drop, hide_island_window, media_seek, media_send_command, open_external_url,
+    open_settings_window, open_shelf_file, pick_and_import_calendar, pick_shelf_file,
+    pin_media_source, remove_shelf_item, request_notification_access, reveal_diagnostic_log,
+    save_config, save_dropped_web_asset, send_files_to_onedrive, set_island_state, share_files,
+    show_context_menu, show_shelf_file_in_folder, start_shelf_file_drag, toggle_reminder,
+    trigger_privacy_test, update_island_region, MediaState,
 };
 use services::config::load_config;
 use services::notifications::NotificationManager;
@@ -291,9 +292,9 @@ pub fn run() {
                     }
                 }
                 "ctx_settings" | "settings" => {
-                    let app_handle = app.clone();
+                    let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) = open_settings_window(app_handle).await {
+                        if let Err(error) = open_settings_window(app_clone).await {
                             log::error!("Could not open ORBIT Settings from the menu: {error}");
                         }
                     });
@@ -1001,9 +1002,11 @@ pub fn run() {
             media_send_command,
             media_seek,
             get_notification_state,
+            get_notification_icon,
             get_notification_access_status,
             request_notification_access,
             dismiss_notification,
+            dismiss_notification_message,
             clear_all_notifications,
             get_privacy_state,
             trigger_privacy_test,
@@ -1032,6 +1035,7 @@ pub fn run() {
             open_external_url,
             clear_local_data,
             activate_app_source,
+            activate_notification,
             reveal_diagnostic_log,
             get_live_backdrop,
             get_weather
