@@ -183,7 +183,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     displayNotif?.body,
     displayNotif?.messages?.length,
     config.notificationsEnabled,
-    config.privacyMode,
+    config.notificationPrivacyScope,
     notificationSnapshot?.totalCount,
   ]);
 
@@ -414,9 +414,9 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
       <div
         ref={notifInspectorRef}
         onWheel={(e) => e.stopPropagation()}
-        className="flex flex-col justify-between min-h-full select-none px-1 py-1 gap-2.5"
+        className="flex h-full min-h-0 flex-col select-none px-1 py-1 gap-2"
       >
-        {/* Top Row: [← Back] | [App Pill Tabs...] | [×] */}
+        {/* Top Row: [← Back] | [App Pill Tabs...] */}
         <div className="flex items-center justify-between gap-2 w-full shrink-0">
           <div className="flex items-center space-x-2 min-w-0 flex-1">
             <button
@@ -495,37 +495,21 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center space-x-1.5 shrink-0">
-            <div className="w-px h-4 bg-white/15" />
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedMessageId(null);
-                setSelectedNotifId(null);
-                setShowHomeNotifications(false);
-              }}
-              className="p-1.5 rounded-xl orbit-pill-badge-3d backdrop-blur-md hover:!bg-rose-500/35 hover:!border-rose-400/75 hover:!text-rose-100 transition-all cursor-pointer"
-              style={{ color: "var(--island-text)" }}
-              aria-label="Close Notifications view"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={2.2} />
-            </button>
-          </div>
         </div>
 
         {/* Main Message Card(s) for the selected app */}
         <div
-          className={`flex flex-col gap-2 w-full ${
-            singleMessage ? "" : "max-h-[208px] overflow-y-auto pr-0.5"
+          className={`flex min-h-0 flex-1 flex-col gap-2 w-full overflow-y-auto pr-0.5 ${
+            singleMessage ? "" : "max-h-[208px]"
           }`}
         >
           {appMessages.map((msg) => {
             const isSelMsg = msg.id === activeMessage.id;
-            const rawBody = config.privacyMode
+            const hideMessageDetails = config.notificationPrivacyScope === "everywhere";
+            const rawBody = hideMessageDetails
               ? "New notification (Content hidden by Privacy Mode)"
               : msg.body || msg.title;
-            const rawTitle = config.privacyMode ? activeGroup.appName : msg.title || activeGroup.appName;
+            const rawTitle = hideMessageDetails ? activeGroup.appName : msg.title || activeGroup.appName;
             return (
               <div
                 key={msg.id}
@@ -586,7 +570,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                   } leading-relaxed whitespace-pre-wrap break-words select-text`}
                   style={{ color: "var(--island-body, var(--island-text))" }}
                 >
-                  {config.privacyMode ? rawBody : renderLinkifiedText(rawBody)}
+                  {hideMessageDetails ? rawBody : renderLinkifiedText(rawBody)}
                 </div>
               </div>
             );

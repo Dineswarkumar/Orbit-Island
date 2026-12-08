@@ -204,7 +204,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
       const el = notifContentRef.current;
       if (!el) return;
       const rawH = Math.ceil(el.scrollHeight) + 4;
-      const clampedH = Math.max(128, Math.min(308, rawH));
+      const clampedH = Math.max(112, Math.min(308, rawH));
       if (
         lastReportedNotifHeightRef.current === null ||
         Math.abs(lastReportedNotifHeightRef.current - clampedH) >= 2
@@ -228,7 +228,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
     transientNotif?.count,
     isNotifHovered,
     config.notificationsEnabled,
-    config.privacyMode,
+    config.notificationPrivacyScope,
     isExpanded,
   ]);
 
@@ -580,8 +580,8 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
               setIsNotifHovered(true);
             }
           }}
-          className={`flex flex-col justify-between w-full ${
-            isNotifHovered ? "min-h-full px-[18px] py-3.5" : "h-full px-3.5 py-2"
+          className={`flex flex-col w-full ${
+            isNotifHovered ? "justify-start gap-3 px-[18px] py-3.5" : "h-full justify-between px-3.5 py-2"
           } select-none relative cursor-pointer ${
             isNotifEntering ? "notification-content-enter" : ""
           }`}
@@ -606,7 +606,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                 privacyLight ? "pr-2" : ""
               }`}
             >
-              {config.privacyMode ? (
+              {config.notificationPrivacyScope !== "off" ? (
                 <>
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <span

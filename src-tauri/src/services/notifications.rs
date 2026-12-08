@@ -114,7 +114,7 @@ impl NotificationManager {
                 }
 
                 while is_running.load(Ordering::Relaxed) {
-                    let config = crate::services::config::load_config(&app);
+                    let config = crate::current_config(&app);
                     let raw_snapshot =
                         fetch_notifications_internal(&dismissed_store, config.privacy_mode);
                     let snapshot = apply_filtering_and_privacy(raw_snapshot, &config);
@@ -976,7 +976,9 @@ pub fn apply_filtering_and_privacy(
     }
 
     // Apply Privacy Mode if enabled: redact title and body
-    if config.privacy_mode {
+    // Older saved configs only have `privacy_mode`; keep those redacted everywhere.
+    // The new previews-only choice keeps full content available in the expanded inbox.
+    if config.privacy_mode && config.notification_privacy_scope != "previews_only" {
         for item in &mut snapshot.notifications {
             item.title = item.app_name.clone();
             item.body = "New notification".to_string();
@@ -1321,12 +1323,21 @@ mod tests {
         // 1. With Privacy Mode ENABLED: title is app name, body is generic label
         let mut private_config = AppConfig::default();
         private_config.privacy_mode = true;
+        private_config.notification_privacy_scope = "everywhere".to_string();
 
         let redacted = apply_filtering_and_privacy(snapshot.clone(), &private_config);
         assert_eq!(redacted.notifications[0].title, "Signal");
         assert_eq!(redacted.notifications[0].body, "New notification");
         assert_eq!(redacted.active_notification.as_ref().unwrap().title, "Signal");
         assert_eq!(redacted.active_notification.as_ref().unwrap().body, "New notification");
+
+        // Preview-only privacy keeps the inbox copy available while the compact preview is redacted in the UI.
+        let mut preview_only_config = AppConfig::default();
+        preview_only_config.privacy_mode = true;
+        preview_only_config.notification_privacy_scope = "previews_only".to_string();
+        let inbox_visible = apply_filtering_and_privacy(snapshot.clone(), &preview_only_config);
+        assert_eq!(inbox_visible.notifications[0].title, "Secret Contact");
+        assert_eq!(inbox_visible.notifications[0].body, "Top secret private message content");
 
         // 2. With Privacy Mode DISABLED: normal details shown
         let mut normal_config = AppConfig::default();

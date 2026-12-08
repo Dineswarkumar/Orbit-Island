@@ -1,10 +1,12 @@
 import React, { useState } from "react";
+import { Bluetooth, MapPin, Plane, Radio, Wifi } from "lucide-react";
 import { ThemeMeta } from "../../core/theme";
 import { HardwareMetrics } from "../../core/types/hardware";
 
 interface HardwareSectionProps {
   activeThemeMeta: ThemeMeta;
   hardwareMetrics: HardwareMetrics | null;
+  showSystemUtilityStatus?: boolean;
   formatNetworkSpeed: (bps: number) => string;
   onFreeMemory?: () => Promise<{ freedMb: number; trimmedProcesses: number } | void>;
 }
@@ -12,6 +14,7 @@ interface HardwareSectionProps {
 export const HardwareSection: React.FC<HardwareSectionProps> = ({
   activeThemeMeta: _activeThemeMeta,
   hardwareMetrics,
+  showSystemUtilityStatus = true,
   formatNetworkSpeed,
   onFreeMemory,
 }) => {
@@ -54,6 +57,13 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
   const gpuUsage = hw?.gpuUsage ?? 0;
   const batteryPctVal = batteryPct ?? 0;
   const isPowerConnected = acPowerConnected === true || batteryCharging === true;
+  const utilityStatuses = [
+    { label: "Wi-Fi", active: hw?.wifiConnected === true, on: "Connected", off: "Off", Icon: Wifi, color: "#34d399" },
+    { label: "Bluetooth", active: hw?.bluetoothEnabled === true, on: "On", off: "Off", Icon: Bluetooth, color: "#60a5fa" },
+    { label: "Location", active: hw?.locationActive === true, on: "Active", off: "Off", Icon: MapPin, color: "#c084fc" },
+    { label: "Hotspot", active: hw?.hotspotActive === true, on: "Active", off: "Off", Icon: Radio, color: "#fb923c" },
+    { label: "Airplane mode", active: hw?.airplaneModeActive === true, on: "On", off: "Off", Icon: Plane, color: "#fb7185" },
+  ];
 
   // Charging color & threshold rules:
   // - Connected: splash sign with glow effect green (#22c55e)
@@ -90,13 +100,31 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
 
   return (
     <div className="flex flex-col h-full select-none pb-0.5 pl-0.5 space-y-1">
-      <div className="flex items-center justify-between px-2 py-0.5 rounded-lg orbit-system-header-glass shrink-0">
-        <span className="text-[10px] font-bold uppercase tracking-wider shrink-0" style={{ color: "var(--island-muted)" }}>
-          SYSTEM
-        </span>
-        <span className="text-[11px] font-semibold truncate pl-2" style={{ color: "var(--island-text)" }} title={hw?.gpuName || "Graphics"}>
+      <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg orbit-system-header-glass shrink-0">
+        <span className="min-w-0 flex-1 truncate text-[10.5px] font-semibold" style={{ color: "var(--island-text)" }} title={hw?.gpuName || "Graphics"}>
           {hw?.gpuName || "Graphics"}
         </span>
+        {showSystemUtilityStatus && <div className="flex items-center gap-1 shrink-0" aria-label="System utility status">
+          {utilityStatuses.map(({ label, active, on, off, Icon, color }) => {
+            const status = hw ? (active ? on : off) : "Checking";
+            return (
+              <span
+                key={label}
+                role="img"
+                aria-label={`${label}: ${status}`}
+                title={`${label}: ${status}`}
+                className="inline-flex h-5 w-5 items-center justify-center rounded-md border"
+                style={{
+                  color: active ? color : "var(--island-muted)",
+                  borderColor: active ? `${color}55` : "var(--island-border)",
+                  backgroundColor: active ? `${color}18` : "transparent",
+                }}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={2.1} />
+              </span>
+            );
+          })}
+        </div>}
       </div>
       {/* 2x3 3D Hardware Telemetry Cards (CPU, GPU, RAM, DISK, NET UP, NET DOWN) */}
       <div className="grid grid-cols-2 grid-rows-3 gap-1.5 flex-1 min-h-0">

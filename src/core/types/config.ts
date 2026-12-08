@@ -32,6 +32,7 @@ export type CompactRightSlot =
   | "smart";
 export type CustomRightTextStyle = "neon_glow" | "cyber_badge" | "aurora_pill" | "liquid_gold";
 export type NetworkActivityMode = "off" | "speed_only" | "full";
+export type NotificationPrivacyScope = "off" | "previews_only" | "everywhere";
 export type MediaBackgroundMode = "cover" | "theme" | "solid";
 export type MediaVisualizerMode = "spectrum" | "beats" | "off";
 export interface PinnedDestination {
@@ -49,9 +50,11 @@ export interface AppConfig {
   showSystemTrayIcon: boolean;
   launchAtStartup: boolean;
   showHardwareMonitor: boolean;
+  showSystemUtilityStatus: boolean;
   transparencyMode: TransparencyMode;
   notificationsEnabled: boolean;
   privacyMode: boolean;
+  notificationPrivacyScope: NotificationPrivacyScope;
   notificationPreviewDurationSec: number;
   showPrivacyIndicators: boolean;
   blockedApps: string[];
@@ -118,9 +121,11 @@ export const DEFAULT_APP_CONFIG: Readonly<AppConfig> = {
   showSystemTrayIcon: true,
   launchAtStartup: false,
   showHardwareMonitor: true,
+  showSystemUtilityStatus: true,
   transparencyMode: "glass",
   notificationsEnabled: true,
   privacyMode: false,
+  notificationPrivacyScope: "off",
   notificationPreviewDurationSec: 4,
   showPrivacyIndicators: true,
   blockedApps: [],
@@ -177,9 +182,21 @@ export function mergeWithDefaultConfig(partial?: unknown): AppConfig {
     showSystemTrayIcon: typeof obj.showSystemTrayIcon === "boolean" ? obj.showSystemTrayIcon : base.showSystemTrayIcon,
     launchAtStartup: typeof obj.launchAtStartup === "boolean" ? obj.launchAtStartup : base.launchAtStartup,
     showHardwareMonitor: typeof obj.showHardwareMonitor === "boolean" ? obj.showHardwareMonitor : base.showHardwareMonitor,
+    showSystemUtilityStatus: typeof obj.showSystemUtilityStatus === "boolean" ? obj.showSystemUtilityStatus : base.showSystemUtilityStatus,
     transparencyMode: typeof obj.transparencyMode === "string" ? (obj.transparencyMode as TransparencyMode) : base.transparencyMode,
     notificationsEnabled: typeof obj.notificationsEnabled === "boolean" ? obj.notificationsEnabled : base.notificationsEnabled,
-    privacyMode: typeof obj.privacyMode === "boolean" ? obj.privacyMode : base.privacyMode,
+    privacyMode:
+      obj.notificationPrivacyScope === "off" ||
+      obj.notificationPrivacyScope === "previews_only" ||
+      obj.notificationPrivacyScope === "everywhere"
+        ? obj.notificationPrivacyScope !== "off"
+        : typeof obj.privacyMode === "boolean" ? obj.privacyMode : base.privacyMode,
+    notificationPrivacyScope:
+      obj.notificationPrivacyScope === "off" ||
+      obj.notificationPrivacyScope === "previews_only" ||
+      obj.notificationPrivacyScope === "everywhere"
+        ? obj.notificationPrivacyScope
+        : (typeof obj.privacyMode === "boolean" && obj.privacyMode ? "everywhere" : base.notificationPrivacyScope),
     notificationPreviewDurationSec: typeof obj.notificationPreviewDurationSec === "number" ? Math.max(2, Math.min(30, obj.notificationPreviewDurationSec)) : base.notificationPreviewDurationSec,
     showPrivacyIndicators: typeof obj.showPrivacyIndicators === "boolean" ? obj.showPrivacyIndicators : base.showPrivacyIndicators,
     blockedApps: Array.isArray(obj.blockedApps) ? obj.blockedApps.filter((x): x is string => typeof x === "string") : base.blockedApps,

@@ -383,8 +383,8 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
 }) => {
   const isChip = size === "chip";
   const isCompact = size === "compact";
-  const sizeClass = isChip ? "w-5 h-5" : isCompact ? "w-10 h-10" : "w-9 h-9";
-  const iconSizeClass = isChip ? "w-3.5 h-3.5" : isCompact ? "w-6 h-6" : "w-5 h-5";
+  const sizeClass = isChip ? "w-6 h-6" : isCompact ? "w-12 h-12" : "w-9 h-9";
+  const iconSizeClass = isChip ? "w-4 h-4" : isCompact ? "w-[30px] h-[30px]" : "w-5 h-5";
   const [fetchedIcon, setFetchedIcon] = useState<string | null>(null);
 
   useEffect(() => {

@@ -6,12 +6,9 @@ import {
   ExternalLink,
   FileText,
   Folder,
-  FolderOpen,
   LayoutGrid,
   Link2,
-  MoreHorizontal,
   Plus,
-  Send,
   Trash2,
   X,
 } from "lucide-react";
@@ -62,13 +59,11 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
   const { config, updateConfig } = useConfigStore();
   const [activeTab, setActiveTab] = useState<ShelfTab>("all");
   const [actionError, setActionError] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const processingRef = useRef(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [snippets, setSnippets] = useState<SavedSnippet[]>(readSavedSnippets);
   const [showAddMenu, setShowAddMenu] = useState(false);
-  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showSnippetEditor, setShowSnippetEditor] = useState(false);
   const [snippetText, setSnippetText] = useState("");
   const [keepSnippet, setKeepSnippet] = useState(true);
@@ -153,7 +148,7 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
     const nextMode = config.shelfStorageMode === "copy" ? "reference" : "copy";
     try {
       await updateConfig({ ...config, shelfStorageMode: nextMode });
-      setShowMoreMenu(false);
+      setShowAddMenu(false);
     } catch (err) {
       setActionError(String(err));
       setTimeout(() => setActionError(null), 3000);
@@ -200,84 +195,9 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
     }
   };
 
-  const handleSendToApp = async (filePath: string, displayName: string) => {
-    if (processingRef.current) return;
-    processingRef.current = true;
-    setActionError(null);
-    setActionNotice(null);
-    try {
-      const [result] = await ipc.handleFileDrop([filePath], "open_with");
-      if (result?.error) throw new Error(result.error);
-      setActionNotice(`Choose an app for ${displayName} in Windows Open with.`);
-      setTimeout(() => setActionNotice(null), 4500);
-    } catch (err) {
-      setActionError(String(err));
-      setTimeout(() => setActionError(null), 4000);
-    } finally {
-      setTimeout(() => {
-        processingRef.current = false;
-      }, 350);
-    }
-  };
-
-  const handleSendToPinnedSite = async (shelfItemId: string, destinationId: string) => {
-    if (processingRef.current) return;
-    processingRef.current = true;
-    setActionError(null);
-    try {
-      const destination = config.pinnedDestinations.find((item) => item.id === destinationId);
-      if (!destination) return;
-      await ipc.openExternalUrl(destination.url);
-      await ipc.showShelfFileInFolder(shelfItemId);
-      setActionNotice(`Opened ${destination.name} and revealed the file.`);
-      setTimeout(() => setActionNotice(null), 5000);
-    } catch (err) {
-      setActionError(String(err));
-      setTimeout(() => setActionError(null), 4000);
-    } finally {
-      setTimeout(() => {
-        processingRef.current = false;
-      }, 350);
-    }
-  };
-
-  const handleReveal = async (id: string) => {
-    if (processingRef.current) return;
-    processingRef.current = true;
-    setActionError(null);
-    try {
-      await ipc.showShelfFileInFolder(id);
-    } catch (err) {
-      setActionError(String(err));
-      setTimeout(() => setActionError(null), 3500);
-    } finally {
-      setTimeout(() => {
-        processingRef.current = false;
-      }, 350);
-    }
-  };
-
-  const handleRemove = async (id: string) => {
-    if (processingRef.current) return;
-    processingRef.current = true;
-    setActionError(null);
-    try {
-      await ipc.removeShelfItem(id);
-      onRefresh();
-    } catch (err) {
-      setActionError(String(err));
-      setTimeout(() => setActionError(null), 3500);
-    } finally {
-      setTimeout(() => {
-        processingRef.current = false;
-      }, 350);
-    }
-  };
-
   const handleClear = async () => {
     if (processingRef.current) return;
     processingRef.current = true;
-    setShowMoreMenu(false);
     setActionError(null);
     try {
       await ipc.clearShelf();
@@ -358,10 +278,9 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
       className="flex flex-col justify-between min-h-full w-full select-none relative px-1 py-1 gap-2"
       onClick={() => {
         if (showAddMenu) setShowAddMenu(false);
-        if (showMoreMenu) setShowMoreMenu(false);
       }}
     >
-      {/* Clean Top Row (mirroring Notifications page): [← Back] | [All/Files/Links/Text pills] | [+] [...] [×] */}
+      {/* Shelf header: [← Back] | [All/Files/Links/Text pills] | [+] */}
       <div className="flex items-center justify-between gap-2 w-full shrink-0">
         <div className="flex items-center space-x-2 min-w-0 flex-1">
           <button
@@ -430,14 +349,13 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
           </div>
         </div>
 
-        {/* Right Quick Action Icons: + (Add), ... (More), x (Close) */}
+        {/* Add menu also contains the shelf storage mode and clear actions. */}
         <div className="flex items-center gap-1 shrink-0 relative">
           <button
             type="button"
             disabled={isProcessing}
             onClick={(e) => {
               e.stopPropagation();
-              setShowMoreMenu(false);
               setShowAddMenu((prev) => !prev);
             }}
             className="p-1.5 rounded-xl orbit-pill-badge-3d backdrop-blur-md hover:!bg-sky-500/30 hover:!border-sky-400/70 hover:!text-white transition-all cursor-pointer disabled:opacity-50"
@@ -447,34 +365,6 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowAddMenu(false);
-              setShowMoreMenu((prev) => !prev);
-            }}
-            className="p-1.5 rounded-xl orbit-pill-badge-3d backdrop-blur-md hover:!bg-white/15 transition-all cursor-pointer"
-            style={{ color: "var(--island-text)" }}
-            title="Shelf options"
-            aria-label="Shelf options"
-          >
-            <MoreHorizontal className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={isProcessing}
-            onClick={(e) => {
-              e.stopPropagation();
-              onBack();
-            }}
-            className="p-1.5 rounded-xl orbit-pill-badge-3d backdrop-blur-md hover:!bg-rose-500/35 hover:!border-rose-400/75 hover:!text-rose-100 transition-all cursor-pointer"
-            style={{ color: "var(--island-text)" }}
-            aria-label="Close Shelf view"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-
           {/* Compact + Add Popover */}
           {showAddMenu && (
             <div
@@ -501,15 +391,6 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
                 <FileText className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Add Text / Link</span>
               </button>
-            </div>
-          )}
-
-          {/* Compact ... Options Popover */}
-          {showMoreMenu && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-40 w-48 rounded-xl orbit-card-3d bg-slate-950/95 border border-white/20 p-1 shadow-xl space-y-0.5"
-            >
               <button
                 type="button"
                 onClick={handleToggleStorageMode}
@@ -546,12 +427,6 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
           {actionError}
         </div>
       )}
-      {actionNotice && (
-        <div className="text-[11px] text-cyan-100 bg-cyan-950/65 border border-cyan-500/40 rounded-xl px-3 py-1.5 truncate shrink-0">
-          {actionNotice}
-        </div>
-      )}
-
       {/* Text / Link Editor */}
       {showSnippetEditor && (
         <div
@@ -799,69 +674,12 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
                       disabled={isMissing}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleSendToApp(item.filePath, item.displayName);
-                      }}
-                      className="p-1.5 rounded-lg text-cyan-200/85 hover:text-white hover:bg-sky-500/30 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                      title={isMissing ? "File missing" : "Send to app"}
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                    </button>
-                    {config.pinnedDestinations.length > 0 && !isMissing && (
-                      <select
-                        aria-label={`Open ${item.displayName} with a pinned destination`}
-                        defaultValue=""
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={(event) => {
-                          if (event.target.value) {
-                            handleSendToPinnedSite(item.id, event.target.value);
-                          }
-                          event.target.value = "";
-                        }}
-                        className="max-w-[58px] rounded-md border border-cyan-500/30 bg-slate-950/85 px-1.5 py-0.5 text-[9.5px] text-cyan-100"
-                        title="Open pinned website"
-                      >
-                        <option value="">Web…</option>
-                        {config.pinnedDestinations.map((destination) => (
-                          <option key={destination.id} value={destination.id}>
-                            {destination.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      disabled={isMissing}
-                      onClick={(e) => {
-                        e.stopPropagation();
                         handleOpen(item.id);
                       }}
                       className="p-1.5 rounded-lg text-sky-200 hover:text-white hover:bg-sky-500/35 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                       title={isMissing ? "File missing" : "Open file"}
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isMissing}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleReveal(item.id);
-                      }}
-                      className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-sky-500/25 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                      title={isMissing ? "File missing" : "Reveal in File Explorer"}
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemove(item.id);
-                      }}
-                      className="p-1.5 rounded-lg text-white/70 hover:text-rose-100 hover:bg-rose-500/35 transition-all cursor-pointer"
-                      title="Remove from Shelf (never deletes original file)"
-                    >
-                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>

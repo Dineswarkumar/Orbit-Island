@@ -1458,14 +1458,30 @@ export const SettingsApp: React.FC = () => {
                       undefined,
                       "bg-emerald-500"
                     )}
-                    {renderToggleRow(
-                      "Privacy Mode (Hide Message Content)",
-                      "Show only app name and icon, hiding sender and message body",
-                      formData.privacyMode,
-                      (val) => applyPatch({ privacyMode: val }),
-                      <Shield className="w-3.5 h-3.5 text-emerald-500" />,
-                      "bg-emerald-500"
-                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <div className={`text-[13px] font-semibold flex items-center gap-2 ${textPrimary}`}>
+                          <Shield className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Notification Message Privacy</span>
+                        </div>
+                        <p className={`text-[11.5px] mt-0.5 leading-snug ${textSecondary}`}>
+                          Choose where sender and message details are hidden.
+                        </p>
+                      </div>
+                      <select
+                        value={formData.notificationPrivacyScope}
+                        onChange={(event) => {
+                          const scope = event.target.value as AppConfig["notificationPrivacyScope"];
+                          applyPatch({ notificationPrivacyScope: scope, privacyMode: scope !== "off" });
+                        }}
+                        aria-label="Notification message privacy"
+                        className={`min-w-[190px] rounded-xl px-3 py-2 text-xs border focus:outline-none cursor-pointer ${inputCls}`}
+                      >
+                        <option value="off" className={optionCls}>Show message details</option>
+                        <option value="previews_only" className={optionCls}>Hide in previews only</option>
+                        <option value="everywhere" className={optionCls}>Hide across the island</option>
+                      </select>
+                    </div>
                     {renderToggleRow(
                       "Camera & Microphone Privacy Light",
                       "Real-time hardware indicator: Green (Camera), Yellow (Mic), Cyan (Both)",
@@ -2015,6 +2031,12 @@ export const SettingsApp: React.FC = () => {
                       "Display CPU, GPU, RAM Boost, Disk, Network & Battery panel inside the expanded island",
                       formData.showHardwareMonitor,
                       (val) => applyPatch({ showHardwareMonitor: val })
+                    )}
+                    {renderToggleRow(
+                      "Show System Utility Status",
+                      "Show colored Wi-Fi, Bluetooth, location, hotspot, and airplane status in the hardware header",
+                      formData.showSystemUtilityStatus,
+                      (val) => applyPatch({ showSystemUtilityStatus: val })
                     )}
                     {renderToggleRow(
                       "Launch at Windows Sign-In",

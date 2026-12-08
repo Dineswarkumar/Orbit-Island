@@ -3359,8 +3359,19 @@ export const IslandApp: React.FC = () => {
     let isMounted = true;
     const isActiveShell = isExpanded || Boolean(transientNotif) || dropTrayOpen;
 
+    const intervalTime = isActiveShell ? 1000 : 2000;
+    let timer: number | null = null;
+    const scheduleNextCapture = () => {
+      if (!isMounted) return;
+      const delay = document.hidden ? 2500 : intervalTime;
+      timer = window.setTimeout(() => void fetchBackdrop(), delay);
+    };
     const fetchBackdrop = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (!isMounted) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        scheduleNextCapture();
+        return;
+      }
       try {
         const res = await invoke<{ dataUrl: string; avgLuminance: number } | null>("get_live_backdrop");
         if (isMounted && res?.dataUrl) {
@@ -3369,15 +3380,15 @@ export const IslandApp: React.FC = () => {
         }
       } catch {
         // Silently handle if command unavailable
+      } finally {
+        scheduleNextCapture();
       }
     };
 
     void fetchBackdrop();
-    const intervalTime = isActiveShell ? 500 : 800;
-    const timer = setInterval(fetchBackdrop, intervalTime);
     return () => {
       isMounted = false;
-      clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [
     effectiveTransparencyMode,
@@ -4022,6 +4033,7 @@ export const IslandApp: React.FC = () => {
                     <HardwareSection
                       activeThemeMeta={activeThemeMeta}
                       hardwareMetrics={hardwareMetrics}
+                      showSystemUtilityStatus={config.showSystemUtilityStatus}
                       formatNetworkSpeed={formatNetworkSpeed}
                       onFreeMemory={handleFreeMemory}
                     />
