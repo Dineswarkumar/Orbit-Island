@@ -4,7 +4,8 @@ pub mod services;
 use commands::{
     activate_app_source, activate_notification, add_reminder, add_shelf_item, clear_all_notifications,
     clear_imported_calendar, clear_local_data, clear_shelf, close_settings_window,
-    copy_files_to_clipboard, delete_reminder, dismiss_notification, free_up_memory, get_config,
+    copy_files_to_clipboard, delete_reminder, dismiss_notification, dismiss_notification_message,
+    free_up_memory, get_config,
     get_hardware_metrics, get_live_backdrop, get_media_sources, get_media_state,
     get_memory_metrics, get_notification_access_status, get_notification_icon,
     get_notification_state, get_privacy_state, get_reminders, get_shelf_items, get_weather,
@@ -1005,6 +1006,7 @@ pub fn run() {
             get_notification_access_status,
             request_notification_access,
             dismiss_notification,
+            dismiss_notification_message,
             clear_all_notifications,
             get_privacy_state,
             trigger_privacy_test,

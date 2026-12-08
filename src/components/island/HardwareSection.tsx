@@ -91,10 +91,10 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
   return (
     <div className="flex flex-col h-full select-none pb-0.5 pl-0.5 space-y-1">
       <div className="flex items-center justify-between px-2 py-0.5 rounded-lg orbit-system-header-glass shrink-0">
-        <span className="text-[9px] font-bold uppercase tracking-wider shrink-0" style={{ color: "var(--island-muted)" }}>
+        <span className="text-[10px] font-bold uppercase tracking-wider shrink-0" style={{ color: "var(--island-muted)" }}>
           SYSTEM
         </span>
-        <span className="text-[10px] font-semibold truncate pl-2" style={{ color: "var(--island-text)" }} title={hw?.gpuName || "Graphics"}>
+        <span className="text-[11px] font-semibold truncate pl-2" style={{ color: "var(--island-text)" }} title={hw?.gpuName || "Graphics"}>
           {hw?.gpuName || "Graphics"}
         </span>
       </div>
@@ -119,10 +119,10 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
           </svg>
           <div className="flex flex-col flex-1 min-w-0">
             <div className="flex items-baseline justify-between">
-              <span className="text-[9px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
+              <span className="text-[10px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
                 CPU
               </span>
-              <span className="text-[11px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
+              <span className="text-[12px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
                 {cpuUsage.toFixed(1)}%
               </span>
             </div>
@@ -165,10 +165,10 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
           </svg>
           <div className="flex flex-col flex-1 min-w-0">
             <div className="flex items-baseline justify-between">
-              <span className="text-[9px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
+              <span className="text-[10px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
                 GPU
               </span>
-              <span className="text-[11px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
+              <span className="text-[12px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
                 {gpuUsage.toFixed(1)}%
               </span>
             </div>
@@ -204,7 +204,7 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
           <div className="flex flex-col flex-1 min-w-0">
             <div className="flex items-baseline justify-between">
               <div className="flex items-center space-x-1">
-                <span className="text-[9px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
+                <span className="text-[10px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
                   RAM
                 </span>
                 {onFreeMemory && (
@@ -237,7 +237,7 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
                   </button>
                 )}
               </div>
-              <span className="text-[10.5px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
+              <span className="text-[11.5px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
                 {ramUsedGb}/{ramTotalGb}G
               </span>
             </div>
@@ -273,10 +273,10 @@ export const HardwareSection: React.FC<HardwareSectionProps> = ({
           </svg>
           <div className="flex flex-col flex-1 min-w-0">
             <div className="flex items-baseline justify-between">
-              <span className="text-[9px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
+              <span className="text-[10px] font-bold uppercase tracking-wider leading-none" style={{ color: "var(--island-muted)" }}>
                 DISK C:
               </span>
-              <span className="text-[10.5px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
+              <span className="text-[11.5px] font-bold tabular-nums leading-none" style={{ color: "var(--island-text)" }}>
                 {diskPercent.toFixed(0)}% ({diskFreeGb}G)
               </span>
             </div>

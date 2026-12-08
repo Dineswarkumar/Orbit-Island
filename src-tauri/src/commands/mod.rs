@@ -279,11 +279,12 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         let settings_win = tauri::WebviewWindowBuilder::new(
             &app,
             "settings",
-            tauri::WebviewUrl::App("index.html".into()),
+            tauri::WebviewUrl::App("index.html?window=settings".into()),
         )
         .title("ORBIT Settings")
         .inner_size(980.0, 760.0)
         .min_inner_size(760.0, 600.0)
+        .center()
         .background_color(tauri::window::Color(10, 14, 23, 255))
         .resizable(true)
         .decorations(true)
@@ -321,12 +322,13 @@ pub fn set_island_state(
     app: AppHandle,
     state: String,
     width: Option<f64>,
+    height: Option<f64>,
 ) -> Result<(), String> {
     let main_win = app
         .get_webview_window("main")
         .ok_or_else(|| "Main island window not found".to_string())?;
 
-    crate::services::window::apply_island_region_sized(&main_win, &state, width)?;
+    crate::services::window::apply_island_region_sized(&main_win, &state, width, height)?;
 
     if state == "compact" {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -378,17 +380,25 @@ pub fn set_island_state(
     Ok(())
 }
 
-/// Resizes only the native hit region of a compact-family state to match the live pill width.
+/// Resizes only the native hit region to match dynamic compact or responsive notification/expanded sheets.
 /// Intentionally does NOT touch z-order, so temporary alert promotion is never disturbed.
 #[tauri::command]
-pub fn update_island_region(app: AppHandle, state: String, width: f64) -> Result<(), String> {
-    if !matches!(state.as_str(), "compact" | "compact_alert" | "compact_dual") {
+pub fn update_island_region(
+    app: AppHandle,
+    state: String,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<(), String> {
+    if !matches!(
+        state.as_str(),
+        "compact" | "compact_alert" | "compact_dual" | "notification" | "notification_hover" | "expanded"
+    ) {
         return Ok(());
     }
     let main_win = app
         .get_webview_window("main")
         .ok_or_else(|| "Main island window not found".to_string())?;
-    crate::services::window::apply_island_region_sized(&main_win, &state, Some(width))
+    crate::services::window::apply_island_region_sized(&main_win, &state, width, height)
 }
 
 #[derive(Default, Clone)]
@@ -529,6 +539,15 @@ pub fn dismiss_notification(
     notif_manager: tauri::State<'_, Arc<NotificationManager>>,
 ) -> Result<(), String> {
     notif_manager.dismiss_notification(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dismiss_notification_message(
+    id: u32,
+    notif_manager: tauri::State<'_, Arc<NotificationManager>>,
+) -> Result<(), String> {
+    notif_manager.dismiss_single_notification(id);
     Ok(())
 }
 

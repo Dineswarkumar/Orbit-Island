@@ -30,6 +30,8 @@ pub struct HardwareMetrics {
     pub last_completed_download: Option<String>,
     pub battery_saver_active: bool,
     pub os_transparency_enabled: bool,
+    pub airplane_mode_active: bool,
+    pub location_active: bool,
 }
 
 impl Default for HardwareMetrics {
@@ -58,6 +60,8 @@ impl Default for HardwareMetrics {
             last_completed_download: None,
             battery_saver_active: false,
             os_transparency_enabled: true,
+            airplane_mode_active: false,
+            location_active: false,
         }
     }
 }
@@ -120,6 +124,14 @@ impl HardwareManager {
         let last_metrics = self.last_metrics.clone();
 
         crate::spawn_supervised_loop("orbit-hardware", move || {
+            #[cfg(target_os = "windows")]
+            unsafe {
+                windows_sys::Win32::System::Com::CoInitializeEx(
+                    std::ptr::null_mut(),
+                    windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
+                );
+            }
+
             let mut prev_cpu = get_cpu_times();
             let mut prev_net = get_network_octets();
             let mut prev_time = Instant::now();
@@ -127,6 +139,13 @@ impl HardwareManager {
             let mut downloads_tracker = DownloadsTracker::new();
             let cpu_cores = get_cpu_cores();
             let gpu_name = get_gpu_name();
+
+            let mut tick: u64 = 0;
+            let mut cached_bt: Option<bool> = None;
+            let mut cached_airplane = false;
+            let mut cached_location = false;
+            let mut cached_downloads: (u32, Option<String>) = (0, None);
+            let mut cached_transparency = true;
 
             while is_running.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(1000));
@@ -150,10 +169,23 @@ impl HardwareManager {
                 let (ram_used, ram_total, ram_pct) = get_ram_metrics();
                 let (disk_free, disk_total, disk_pct) = get_disk_metrics();
                 let (battery_pct, ac_power_connected, battery_charging) = get_power_status();
-                let (wifi_connected, bluetooth_enabled, hotspot_active) = get_connectivity_status();
+                let (wifi_connected, if_bluetooth, hotspot_active) = get_connectivity_status();
                 let gpu_usage = gpu_tracker.sample();
                 let screen_recording_active = is_screen_recording_active();
-                let (active_download_count, last_completed_download) = downloads_tracker.sample();
+
+                if tick % 2 == 0 {
+                    cached_bt = query_bluetooth_radio_on();
+                    cached_airplane = is_airplane_mode_active();
+                    cached_location = is_location_active();
+                    cached_downloads = downloads_tracker.sample();
+                    cached_transparency = is_os_transparency_enabled();
+                } else if cached_downloads.1.is_some() {
+                    cached_downloads.1 = None;
+                }
+                tick = tick.wrapping_add(1);
+
+                let bluetooth_enabled = cached_bt.unwrap_or(if_bluetooth);
+                let (active_download_count, last_completed_download) = cached_downloads.clone();
 
                 let metrics = HardwareMetrics {
                     cpu_usage,
@@ -178,17 +210,31 @@ impl HardwareManager {
                     active_download_count,
                     last_completed_download,
                     battery_saver_active: is_battery_saver_active(),
-                    os_transparency_enabled: is_os_transparency_enabled(),
+                    os_transparency_enabled: cached_transparency,
+                    airplane_mode_active: cached_airplane,
+                    location_active: cached_location,
                 };
 
-                {
+                let changed = {
                     let mut guard = last_metrics
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    *guard = metrics.clone();
-                }
+                    if *guard != metrics {
+                        *guard = metrics.clone();
+                        true
+                    } else {
+                        false
+                    }
+                };
 
-                let _ = app.emit("hardware-metrics-changed", &metrics);
+                if changed {
+                    let _ = app.emit("hardware-metrics-changed", &metrics);
+                }
+            }
+
+            #[cfg(target_os = "windows")]
+            unsafe {
+                windows_sys::Win32::System::Com::CoUninitialize();
             }
         });
     }
@@ -202,7 +248,8 @@ pub fn collect_metrics_once(
     let (ram_used, ram_total, ram_pct) = get_ram_metrics();
     let (disk_free, disk_total, disk_pct) = get_disk_metrics();
     let (battery_pct, ac_power_connected, battery_charging) = get_power_status();
-    let (wifi_connected, bluetooth_enabled, hotspot_active) = get_connectivity_status();
+    let (wifi_connected, if_bluetooth, hotspot_active) = get_connectivity_status();
+    let bluetooth_enabled = query_bluetooth_radio_on().unwrap_or(if_bluetooth);
     let gpu_name = get_gpu_name();
 
     HardwareMetrics {
@@ -229,6 +276,8 @@ pub fn collect_metrics_once(
         last_completed_download: None,
         battery_saver_active: is_battery_saver_active(),
         os_transparency_enabled: is_os_transparency_enabled(),
+        airplane_mode_active: is_airplane_mode_active(),
+        location_active: is_location_active(),
     }
 }
 
@@ -670,6 +719,176 @@ fn get_network_octets() -> (u64, u64) {
 }
 
 #[cfg(target_os = "windows")]
+fn query_bluetooth_radio_on() -> Option<bool> {
+    use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+
+    let radios = Radio::GetRadiosAsync().ok()?.join().ok()?;
+    let count = radios.Size().ok()?;
+    let mut saw_bluetooth_radio = false;
+    for i in 0..count {
+        if let Ok(radio) = radios.GetAt(i)
+            && radio.Kind() == Ok(RadioKind::Bluetooth)
+        {
+            saw_bluetooth_radio = true;
+            if radio.State() == Ok(RadioState::On) {
+                return Some(true);
+            }
+        }
+    }
+    if saw_bluetooth_radio {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn query_bluetooth_radio_on() -> Option<bool> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn is_airplane_mode_active() -> bool {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+
+    let subkey: Vec<u16> = "SYSTEM\\CurrentControlSet\\Control\\RadioManagement\\SystemRadioState"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let empty_val: [u16; 1] = [0];
+    let mut hkey = std::ptr::null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) } == 0 {
+        let mut val: u32 = 0;
+        let mut val_len = std::mem::size_of::<u32>() as u32;
+        let mut val_type = 0u32;
+        let query_res = unsafe {
+            RegQueryValueExW(
+                hkey,
+                empty_val.as_ptr(),
+                std::ptr::null_mut(),
+                &mut val_type,
+                &mut val as *mut u32 as *mut u8,
+                &mut val_len,
+            )
+        };
+        unsafe { RegCloseKey(hkey) };
+        if query_res == 0 {
+            return val == 1;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_airplane_mode_active() -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn is_location_active() -> bool {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_READ,
+    };
+
+    unsafe fn key_has_active_usage(hkey: HKEY) -> bool {
+        unsafe {
+            let start_name: Vec<u16> = "LastUsedTimeStart\0".encode_utf16().collect();
+            let stop_name: Vec<u16> = "LastUsedTimeStop\0".encode_utf16().collect();
+
+            let mut start_val = 0u64;
+            let mut len = std::mem::size_of::<u64>() as u32;
+            let mut ty = 0u32;
+            if RegQueryValueExW(
+                hkey,
+                start_name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut ty,
+                &mut start_val as *mut u64 as *mut u8,
+                &mut len,
+            ) != 0
+                || start_val == 0
+            {
+                return false;
+            }
+
+            let mut stop_val = 0u64;
+            let mut stop_len = std::mem::size_of::<u64>() as u32;
+            let mut stop_ty = 0u32;
+            let stop_res = RegQueryValueExW(
+                hkey,
+                stop_name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut stop_ty,
+                &mut stop_val as *mut u64 as *mut u8,
+                &mut stop_len,
+            );
+            stop_res != 0 || stop_val == 0
+        }
+    }
+
+    unsafe fn scan_consent_subkey(subkey_path: &str) -> bool {
+        unsafe {
+            let wide: Vec<u16> = subkey_path.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut root_hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, wide.as_ptr(), 0, KEY_READ, &mut root_hkey) != 0 {
+                return false;
+            }
+
+            let mut index = 0u32;
+            let mut found = false;
+            loop {
+                let mut name_buf = [0u16; 256];
+                let mut name_len = name_buf.len() as u32;
+                let res = RegEnumKeyExW(
+                    root_hkey,
+                    index,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                if res != 0 {
+                    break;
+                }
+                index += 1;
+
+                let sub_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                if sub_name.eq_ignore_ascii_case("NonPackaged") {
+                    continue;
+                }
+                let child_wide: Vec<u16> = sub_name.encode_utf16().chain(std::iter::once(0)).collect();
+                let mut child_hkey: HKEY = std::ptr::null_mut();
+                if RegOpenKeyExW(root_hkey, child_wide.as_ptr(), 0, KEY_READ, &mut child_hkey) == 0 {
+                    let active = key_has_active_usage(child_hkey);
+                    RegCloseKey(child_hkey);
+                    if active {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            RegCloseKey(root_hkey);
+            found
+        }
+    }
+
+    unsafe {
+        scan_consent_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location")
+            || scan_consent_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location\\NonPackaged")
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_location_active() -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
 fn get_connectivity_status() -> (bool, bool, bool) {
     use windows_sys::Win32::NetworkManagement::IpHelper::{GetIfTable, MIB_IFROW, MIB_IFTABLE};
 
@@ -691,23 +910,19 @@ fn get_connectivity_status() -> (bool, bool, bool) {
                     let desc = String::from_utf8_lossy(&row.bDescr[..desc_len]).to_lowercase();
 
                     if row.dwType == 71 {
-                        let is_operational = row.dwOperStatus == 4 || row.dwOperStatus == 5;
-                        if is_operational {
-                            let has_traffic = row.dwInOctets > 0 || row.dwOutOctets > 0;
-                            if desc.contains("wi-fi direct virtual adapter")
-                                || desc.contains("hosted network")
-                                || desc.contains("local area connection*")
-                            {
-                                if has_traffic {
-                                    hotspot_active = true;
-                                }
-                            } else if has_traffic {
-                                wifi_connected = true;
+                        let is_virtual_hotspot = desc.contains("wi-fi direct virtual adapter")
+                            || desc.contains("hosted network")
+                            || desc.contains("local area connection*");
+                        if is_virtual_hotspot {
+                            if row.dwOperStatus == 4 || row.dwOperStatus == 5 {
+                                hotspot_active = true;
                             }
+                        } else if row.dwOperStatus == 5 {
+                            wifi_connected = true;
                         }
                     }
 
-                    if desc.contains("bluetooth") && row.dwOperStatus != 2 {
+                    if desc.contains("bluetooth") && (row.dwOperStatus == 4 || row.dwOperStatus == 5) {
                         bluetooth_enabled = true;
                     }
                 }

@@ -194,22 +194,79 @@ mod win {
     };
     use windows::Storage::Streams::DataReader;
 
-    static THUMBNAIL_CACHE: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+    static THUMBNAIL_CACHE: Mutex<Option<(String, Option<String>, u8)>> = Mutex::new(None);
+
+    fn detect_image_mime(stream_mime: Option<&str>, bytes: &[u8]) -> &'static str {
+        if let Some(ct) = stream_mime {
+            let lower = ct.trim().to_ascii_lowercase();
+            if lower.starts_with("image/png") {
+                return "image/png";
+            } else if lower.starts_with("image/webp") {
+                return "image/webp";
+            } else if lower.starts_with("image/gif") {
+                return "image/gif";
+            } else if lower.starts_with("image/bmp") {
+                return "image/bmp";
+            } else if lower.starts_with("image/jpeg") || lower.starts_with("image/jpg") {
+                return "image/jpeg";
+            }
+        }
+        if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+            "image/png"
+        } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            "image/webp"
+        } else if bytes.starts_with(b"GIF8") {
+            "image/gif"
+        } else if bytes.starts_with(b"BM") {
+            "image/bmp"
+        } else {
+            "image/jpeg"
+        }
+    }
 
     fn load_thumbnail_from_stream(props: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<String> {
         let thumb_ref = props.Thumbnail().ok()?;
-        let stream_op = thumb_ref.OpenReadAsync().ok()?;
-        let stream = stream_op.join().ok()?;
-        let size = stream.Size().unwrap_or(0);
-        if size == 0 || size >= 5 * 1024 * 1024 {
+        let stream = thumb_ref.OpenReadAsync().ok()?.join().ok()?;
+        let _ = stream.Seek(0);
+        let declared_size = stream.Size().unwrap_or(0);
+        const MAX_THUMB_BYTES: usize = 5 * 1024 * 1024;
+        if declared_size as usize >= MAX_THUMB_BYTES {
             return None;
         }
+        let stream_mime = stream.ContentType().ok().map(|s| s.to_string_lossy());
         let reader = DataReader::CreateDataReader(&stream).ok()?;
-        reader.LoadAsync(size as u32).ok()?.join().ok()?;
-        let mut buffer = vec![0u8; size as usize];
-        reader.ReadBytes(&mut buffer).ok()?;
+        let mut buffer = Vec::with_capacity((declared_size as usize).min(262_144));
+        const CHUNK: u32 = 65_536;
+        loop {
+            let to_read = if declared_size > 0 {
+                let remaining = (declared_size as usize).saturating_sub(buffer.len());
+                if remaining == 0 {
+                    break;
+                }
+                remaining.min(CHUNK as usize) as u32
+            } else {
+                CHUNK
+            };
+            let loaded = reader.LoadAsync(to_read).ok()?.join().ok()?;
+            if loaded == 0 {
+                break;
+            }
+            let mut chunk_buf = vec![0u8; loaded as usize];
+            reader.ReadBytes(&mut chunk_buf).ok()?;
+            if buffer.len() + chunk_buf.len() >= MAX_THUMB_BYTES {
+                return None;
+            }
+            buffer.extend_from_slice(&chunk_buf);
+            if declared_size == 0 && loaded < CHUNK {
+                break;
+            }
+        }
+        if buffer.is_empty() {
+            return None;
+        }
+        let mime = detect_image_mime(stream_mime.as_deref(), &buffer);
         let b64 = base64::engine::general_purpose::STANDARD.encode(&buffer);
-        Some(format!("data:image/jpeg;base64,{b64}"))
+        Some(format!("data:{mime};base64,{b64}"))
     }
 
     pub fn get_current_media_session(pinned_source: Option<&str>) -> Option<MediaSessionSnapshot> {
@@ -295,17 +352,24 @@ mod win {
         let cache_key = format!("{source_id}:{title}:{artist}:{album}");
         let thumbnail_base64 = {
             let mut cache = THUMBNAIL_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some((ref key, ref thumb)) = *cache {
-                if key == &cache_key {
+            if let Some((ref key, ref thumb, retries)) = *cache {
+                if key == &cache_key && thumb.is_some() {
                     thumb.clone()
+                } else if key == &cache_key && retries >= 8 {
+                    None
                 } else {
                     let loaded = load_thumbnail_from_stream(&props);
-                    *cache = Some((cache_key, loaded.clone()));
+                    let next_retries = if key == &cache_key && loaded.is_none() {
+                        retries.saturating_add(1)
+                    } else {
+                        0
+                    };
+                    *cache = Some((cache_key, loaded.clone(), next_retries));
                     loaded
                 }
             } else {
                 let loaded = load_thumbnail_from_stream(&props);
-                *cache = Some((cache_key, loaded.clone()));
+                *cache = Some((cache_key, loaded.clone(), if loaded.is_none() { 1 } else { 0 }));
                 loaded
             }
         };

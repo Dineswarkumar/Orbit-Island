@@ -1,6 +1,6 @@
 [package]
 name = "orbit"
-version = "3.3.1"
+version = "3.3.3"
 description = "ORBIT Dynamic Island"
 authors = ["User"]
 edition = "2024"
@@ -44,6 +44,7 @@ windows-sys = { version = "0.59", features = [
 windows = { version = "0.62", features = [
     "ApplicationModel",
     "ApplicationModel_DataTransfer",
+    "Devices_Radios",
     "Media_Control",
     "Storage_Streams",
     "Foundation",

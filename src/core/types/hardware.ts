@@ -22,6 +22,8 @@ export interface HardwareMetrics {
   lastCompletedDownload: string | null;
   batterySaverActive?: boolean;
   osTransparencyEnabled?: boolean;
+  airplaneModeActive?: boolean;
+  locationActive?: boolean;
 }
 
 export interface MemoryCleanResult {

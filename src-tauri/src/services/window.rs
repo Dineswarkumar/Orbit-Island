@@ -221,7 +221,7 @@ pub fn position_island_window<R: tauri::Runtime>(
 
     let x_px = (x * scale).round() as i32;
     let width_px = (860.0 * scale).round() as i32;
-    let height_px = (190.0 * scale).round() as i32;
+    let height_px = (340.0 * scale).round() as i32;
 
     let pos_result = unsafe {
         SetWindowPos(
@@ -264,7 +264,7 @@ pub fn position_island_window<R: tauri::Runtime>(
     window
         .set_size(tauri::Size::Logical(tauri::LogicalSize {
             width: 860.0,
-            height: 190.0,
+            height: 340.0,
         }))
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -287,18 +287,18 @@ pub fn init_island_window(window: &WebviewWindow, position: &str, top_gap_px: u3
 
 #[cfg(target_os = "windows")]
 pub fn apply_island_region(window: &WebviewWindow, state: &str) -> Result<(), String> {
-    apply_island_region_sized(window, state, None)
+    apply_island_region_sized(window, state, None, None)
 }
 
-/// Same as `apply_island_region`, but for compact-family states an optional logical pill width
-/// makes the native hit region hug the visible capsule within the 860px window instead of
-/// using a fixed slab. This keeps wide pills (REC + privacy light + call timer) from being clipped
-/// and stops narrow pills from blocking clicks on empty space beside them.
+/// Same as `apply_island_region`, but accepts optional logical pill `compact_width` and
+/// `region_height` so dynamic compact pills AND responsive notification/expanded sheets keep
+/// native click regions hugging the visible shell inside the 860x340 canvas.
 #[cfg(target_os = "windows")]
 pub fn apply_island_region_sized(
     window: &WebviewWindow,
     state: &str,
     compact_width: Option<f64>,
+    region_height: Option<f64>,
 ) -> Result<(), String> {
     // CRITICAL: DO NOT call enforce_frameless, set_decorations, or SetWindowPos(SWP_FRAMECHANGED) here.
     // Non-client frame styles are established once at startup in init_island_window.
@@ -346,19 +346,38 @@ pub fn apply_island_region_sized(
         (left, 0.0, right, y2, corner)
     };
     let dynamic_compact = compact_width.map(|w| {
-        aligned_bounds(w.clamp(60.0, 380.0), 48.0, 46.0)
+        let h = region_height.unwrap_or(48.0).clamp(40.0, 68.0);
+        aligned_bounds(w.clamp(60.0, 380.0), h, 46.0)
     });
 
     let (x1_f, y1_f, x2_f, y2_f, corner_f) = match state {
         "suppressed" => (0.0, 0.0, 0.0, 0.0, 0.0),
         "autohide_line" => aligned_bounds(124.0, 16.0, 12.0),
-        "compact" | "compact_alert" => dynamic_compact.unwrap_or_else(|| aligned_bounds(180.0, 48.0, 46.0)),
-        "compact_dual" => dynamic_compact.unwrap_or_else(|| aligned_bounds(264.0, 48.0, 46.0)),
-        "notification" => aligned_bounds(328.0, 74.0, 56.0),
+        "compact" | "compact_alert" => dynamic_compact.unwrap_or_else(|| {
+            let h = region_height.unwrap_or(48.0).clamp(40.0, 68.0);
+            aligned_bounds(180.0, h, 46.0)
+        }),
+        "compact_dual" => dynamic_compact.unwrap_or_else(|| {
+            let h = region_height.unwrap_or(48.0).clamp(40.0, 68.0);
+            aligned_bounds(264.0, h, 46.0)
+        }),
+        "notification" => {
+            let w = compact_width.unwrap_or(352.0).clamp(316.0, 440.0);
+            let h = region_height.unwrap_or(78.0).clamp(64.0, 136.0);
+            aligned_bounds(w, h, 56.0)
+        }
         // Use a square-ended hit region for the notification action row. A large rounded
         // corner here clips the lower-right Dismiss button on Windows, especially at scaled DPI.
-        "notification_hover" => aligned_bounds(392.0, 152.0, 0.0),
-        "expanded" => aligned_bounds(386.0, 186.0, 40.0),
+        "notification_hover" => {
+            let w = compact_width.unwrap_or(426.0).clamp(368.0, 480.0);
+            let h = region_height.unwrap_or(160.0).clamp(116.0, 336.0);
+            aligned_bounds(w, h, 0.0)
+        }
+        "expanded" => {
+            let w = compact_width.unwrap_or(428.0).clamp(374.0, 480.0);
+            let h = region_height.unwrap_or(198.0).clamp(180.0, 336.0);
+            aligned_bounds(w, h, 40.0)
+        }
         "drag_targets" => aligned_bounds(828.0, 190.0, 52.0),
         _ => return Err(format!("Unsupported island state for region: {state}")),
     };
@@ -415,6 +434,7 @@ pub fn apply_island_region_sized(
     _window: &WebviewWindow,
     _state: &str,
     _compact_width: Option<f64>,
+    _region_height: Option<f64>,
 ) -> Result<(), String> {
     Ok(())
 }
@@ -454,13 +474,16 @@ fn shell_reports_fullscreen_app() -> bool {
 
 #[cfg(target_os = "windows")]
 pub fn is_foreground_fullscreen(island_hwnd: isize) -> bool {
-    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, GWL_STYLE, WS_CAPTION,
-        WS_THICKFRAME,
+        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, GWL_STYLE, WS_CAPTION, WS_THICKFRAME,
     };
 
     if island_hwnd == 0 {
@@ -473,13 +496,58 @@ pub fn is_foreground_fullscreen(island_hwnd: isize) -> bool {
             return false;
         }
 
-        // Filter out Windows shell desktop windows
+        // Filter out Windows desktop, taskbar, system tray overflow, and shell flyout classes
         let mut class_name = [0u16; 256];
         let len = GetClassNameW(fg_hwnd, class_name.as_mut_ptr(), class_name.len() as i32);
         if len > 0 {
             let class_str = String::from_utf16_lossy(&class_name[..len as usize]);
-            if class_str == "Progman" || class_str == "WorkerW" || class_str == "Shell_TrayWnd" {
+            if matches!(
+                class_str.as_str(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "NotifyIconOverflowWindow"
+                    | "TopLevelWindowForOverflowXamlIsland"
+                    | "XamlExplorerHostIslandWindow"
+                    | "ControlCenterWindow"
+                    | "Shell_InputSwitchTopLevelWindow"
+                    | "TaskListThumbnailWnd"
+                    | "MultitaskingViewFrame"
+                    | "ForegroundStaging"
+                    | "Windows.UI.Core.CoreWindow"
+            ) {
                 return false;
+            }
+        }
+
+        // Never suppress when Explorer, Start, Search, Quick Settings, or Shell Experience hosts take focus
+        let mut fg_pid = 0u32;
+        GetWindowThreadProcessId(fg_hwnd, &mut fg_pid);
+        if fg_pid > 0 {
+            let h_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, fg_pid);
+            if !h_proc.is_null() {
+                let mut img_buf = [0u16; 1024];
+                let mut img_len = img_buf.len() as u32;
+                let ok = QueryFullProcessImageNameW(h_proc, 0, img_buf.as_mut_ptr(), &mut img_len) != 0;
+                CloseHandle(h_proc);
+                if ok && img_len > 0 {
+                    let path = String::from_utf16_lossy(&img_buf[..img_len as usize]).to_ascii_lowercase();
+                    let exe = path.rsplit('\\').next().unwrap_or("");
+                    if matches!(
+                        exe,
+                        "explorer.exe"
+                            | "shellexperiencehost.exe"
+                            | "startmenuexperiencehost.exe"
+                            | "searchhost.exe"
+                            | "searchapp.exe"
+                            | "textinputhost.exe"
+                            | "lockapp.exe"
+                            | "screenclippinghost.exe"
+                    ) {
+                        return false;
+                    }
+                }
             }
         }
 
@@ -1374,6 +1442,13 @@ pub(crate) fn extract_core_app_token(raw: &str) -> String {
         return String::new();
     }
 
+    if lower.contains("308046b0af4a39cb") {
+        return "firefox".to_string();
+    }
+    if lower.contains("zunemusic") || lower.contains("mediaplayer") || lower == "media player" {
+        return "mediaplayer".to_string();
+    }
+
     for known in [
         "brave", "chrome", "msedge", "edge", "firefox", "opera", "vivaldi", "arc",
         "spotify", "vlc", "whatsapp", "telegram", "discord", "slack", "teams", "zoom", "webex", "skype",
@@ -2010,6 +2085,11 @@ pub fn activate_app_window_with_origin(
                 || ctx.core_name_token.contains("snipping")
                 || ctx.core_name_token.contains("screensketch"))
                 && (process_name.contains("snippingtool") || process_name.contains("screensketch"));
+            let is_media_player_match = (ctx.core_id_token == "mediaplayer"
+                || ctx.core_name_token == "mediaplayer")
+                && (process_name.contains("media.player")
+                    || process_name.contains("music.ui")
+                    || title.contains("media player"));
             let is_whatsapp_proc = (ctx.core_id_token == "whatsapp" || ctx.core_name_token == "whatsapp")
                 && (!is_generic_browser_proc
                     && (process_name.contains("whatsapp")
@@ -2021,6 +2101,9 @@ pub fn activate_app_window_with_origin(
                 is_exact_window = true;
             } else if is_whatsapp_proc {
                 app_match_score += 210;
+                is_exact_window = true;
+            } else if is_media_player_match {
+                app_match_score += 170;
                 is_exact_window = true;
             } else if is_media_pwa_candidate {
                 app_match_score += 135;
@@ -2066,7 +2149,10 @@ pub fn activate_app_window_with_origin(
             );
             if is_browser
                 && app_match_score == 0
-                && (ctx.is_web_source || is_web_brand || !is_browser_tok(&ctx.core_name_token))
+                && (ctx.is_web_source
+                    || is_web_brand
+                    || ctx.title_hint.as_ref().is_some_and(|h| h.len() >= 3)
+                    || !is_browser_tok(&ctx.core_name_token))
             {
                 app_match_score += 40;
             }

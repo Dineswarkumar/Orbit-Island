@@ -4,7 +4,7 @@ import { ipc } from "../../core/ipc/client";
 
 interface NotificationBrandIconProps {
   notification: NotificationItem;
-  size?: "compact" | "inspector";
+  size?: "chip" | "compact" | "inspector";
   fallbackColor?: string;
 }
 
@@ -371,7 +371,7 @@ function renderMonogramAvatar(
       style={{ backgroundColor: bg }}
       title={label}
     >
-      <span className="text-white font-bold text-sm leading-none select-none">{letter}</span>
+      <span className="text-white font-bold text-[15px] leading-none select-none">{letter}</span>
     </div>
   );
 }
@@ -381,9 +381,10 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
   size = "compact",
   fallbackColor = "#60a5fa",
 }) => {
+  const isChip = size === "chip";
   const isCompact = size === "compact";
-  const sizeClass = isCompact ? "w-10 h-10" : "w-9 h-9";
-  const iconSizeClass = isCompact ? "w-5 h-5" : "w-[18px] h-[18px]";
+  const sizeClass = isChip ? "w-5 h-5" : isCompact ? "w-10 h-10" : "w-9 h-9";
+  const iconSizeClass = isChip ? "w-3.5 h-3.5" : isCompact ? "w-6 h-6" : "w-5 h-5";
   const [fetchedIcon, setFetchedIcon] = useState<string | null>(null);
 
   useEffect(() => {
@@ -413,14 +414,14 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
         : null) ??
       (resolvedIcon ? (
         <div
-          className={`${sizeClass} rounded-xl flex items-center justify-center shrink-0 shadow-md bg-white/10 border border-white/15 p-1.5 overflow-hidden`}
+          className={`${sizeClass} shrink-0 flex items-center justify-center overflow-visible`}
           title={notification.originHost ?? notification.appName}
         >
           <img
             src={resolvedIcon}
             alt={notification.appName}
             draggable={false}
-            className="w-full h-full object-contain"
+            className={`w-full h-full object-contain ${isChip ? "scale-[1.15]" : "scale-[1.2]"} drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]`}
           />
         </div>
       ) : (
@@ -436,7 +437,9 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
       <div className="relative shrink-0">
         {mainTile}
         <span
-          className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ring-1 ring-black/60 flex items-center justify-center text-[8px] font-extrabold text-white shadow-sm"
+          className={`absolute -bottom-0.5 -right-0.5 ${
+            isChip ? "w-3 h-3 text-[7px]" : "w-4 h-4 text-[8.5px]"
+          } rounded-full ring-1 ring-black/60 flex items-center justify-center font-extrabold text-white shadow-sm`}
           style={{ backgroundColor: badge.color }}
           title={`Via ${badge.label}`}
         >
@@ -457,7 +460,7 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
           src={resolvedIcon}
           alt={notification.appName}
           draggable={false}
-          className="w-full h-full object-contain scale-[1.3] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
+          className={`w-full h-full object-contain ${isChip ? "scale-[1.16]" : "scale-[1.26]"} drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]`}
         />
       </div>
     );

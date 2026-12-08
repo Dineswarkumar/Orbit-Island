@@ -11,7 +11,7 @@ export const CAPTURE_WINDOW_HEIGHT = 190;
 // animate between sizes without the refraction layer ever clipping it.
 const REGION_PAD = 40;
 const REGION_W = CAPTURE_WINDOW_WIDTH + REGION_PAD * 2;
-const REGION_H = CAPTURE_WINDOW_HEIGHT + REGION_PAD * 2;
+const REGION_H = Math.max(380, CAPTURE_WINDOW_HEIGHT + REGION_PAD * 2);
 
 // Width of the rim band (px) where the lens bends the backdrop.
 const LENS_EDGE = 15;
@@ -204,7 +204,7 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
                 left: -offsetX - 70,
                 top: -offsetY - 50,
                 width: CAPTURE_WINDOW_WIDTH + 140,
-                height: CAPTURE_WINDOW_HEIGHT + 100,
+                height: Math.max(CAPTURE_WINDOW_HEIGHT + 220, height + 100),
                 maxWidth: "none",
               }}
             />

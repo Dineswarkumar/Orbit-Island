@@ -23,6 +23,16 @@ pub enum NotificationSourceKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct NotificationMessageEntry {
+    pub id: u32,
+    pub title: String,
+    pub body: String,
+    pub timestamp_ms: u64,
+    pub is_critical: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct NotificationItem {
     pub id: u32,
     pub app_name: String,
@@ -36,6 +46,8 @@ pub struct NotificationItem {
     pub app_icon: Option<String>,
     #[serde(default)]
     pub underlying_ids: Vec<u32>,
+    #[serde(default)]
+    pub messages: Vec<NotificationMessageEntry>,
     #[serde(default)]
     pub source_kind: NotificationSourceKind,
     #[serde(default)]
@@ -170,6 +182,19 @@ impl NotificationManager {
                 }
             }
         }
+    }
+
+    pub fn dismiss_single_notification(&self, id: u32) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+
+        let mut dismissed = self
+            .dismissed_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        dismissed.insert(id, now);
     }
 
     pub fn clear_all(&self) {
@@ -780,14 +805,21 @@ fn fetch_notifications_internal(
                     id,
                     app_name,
                     app_id,
-                    title,
-                    body,
+                    title: title.clone(),
+                    body: body.clone(),
                     timestamp_ms,
                     is_critical,
                     count: 1,
                     actions,
                     app_icon: None,
                     underlying_ids: vec![id],
+                    messages: vec![NotificationMessageEntry {
+                        id,
+                        title,
+                        body,
+                        timestamp_ms,
+                        is_critical,
+                    }],
                     source_kind: parsed.source_kind,
                     origin_host: parsed.origin_host,
                     web_service: parsed.web_service,
@@ -817,21 +849,38 @@ pub fn process_notification_items(
         }
     });
 
-    // Group repeated notifications from the same application
+    // Group repeated notifications from the same application (keeping all individual messages per app)
     let mut grouped_items: Vec<NotificationItem> = Vec::new();
-    for item in items {
+    for mut item in items {
+        if item.messages.is_empty() {
+            item.messages.push(NotificationMessageEntry {
+                id: item.id,
+                title: item.title.clone(),
+                body: item.body.clone(),
+                timestamp_ms: item.timestamp_ms,
+                is_critical: item.is_critical,
+            });
+        }
         if let Some(existing) = grouped_items.iter_mut().find(|g| {
             let same_display_name = g.app_name.eq_ignore_ascii_case(&item.app_name);
             let same_app_id = g.app_id.is_empty()
                 || item.app_id.is_empty()
                 || g.app_id.eq_ignore_ascii_case(&item.app_id);
             let same_source = g.source_kind == item.source_kind && g.origin_host == item.origin_host;
-            same_display_name && same_app_id && same_source && g.is_critical == item.is_critical
+            same_display_name && same_app_id && same_source
         })
         {
             existing.count += 1;
+            existing.is_critical |= item.is_critical;
             existing.underlying_ids.extend(item.underlying_ids);
-            // If newer, update title & body
+            for msg in item.messages {
+                if !existing.messages.iter().any(|m| m.id == msg.id) {
+                    existing.messages.push(msg);
+                }
+            }
+            existing.messages.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            existing.messages.truncate(12);
+            // If newer, update headline title & body
             if item.timestamp_ms > existing.timestamp_ms {
                 existing.title = item.title;
                 existing.body = item.body;
@@ -851,6 +900,8 @@ pub fn process_notification_items(
                 existing.origin_host = item.origin_host;
             }
         } else {
+            item.messages.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            item.messages.truncate(12);
             grouped_items.push(item);
         }
     }
@@ -929,10 +980,18 @@ pub fn apply_filtering_and_privacy(
         for item in &mut snapshot.notifications {
             item.title = item.app_name.clone();
             item.body = "New notification".to_string();
+            for msg in &mut item.messages {
+                msg.title = item.app_name.clone();
+                msg.body = "New notification".to_string();
+            }
         }
         if let Some(ref mut active) = snapshot.active_notification {
             active.title = active.app_name.clone();
             active.body = "New notification".to_string();
+            for msg in &mut active.messages {
+                msg.title = active.app_name.clone();
+                msg.body = "New notification".to_string();
+            }
         }
     }
 
@@ -981,6 +1040,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 2,
@@ -998,6 +1058,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
         ];
 
@@ -1033,6 +1094,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             });
         }
         // Add 1 critical timer alert
@@ -1052,6 +1114,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         });
 
         let snap = process_notification_items(items, 15000, "allowed".to_string());
@@ -1115,6 +1178,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         };
 
         let snap = process_notification_items(vec![edge_notif], 6000, "allowed".to_string());
@@ -1141,6 +1205,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         };
         let second = NotificationItem {
             id: 2,
@@ -1177,6 +1242,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         };
 
         let blocked_item = NotificationItem {
@@ -1195,6 +1261,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         };
 
         let snapshot = NotificationSnapshot {
@@ -1240,6 +1307,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         };
 
         let snapshot = NotificationSnapshot {
@@ -1291,6 +1359,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 102,
@@ -1308,6 +1377,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 103,
@@ -1325,6 +1395,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
         ];
 
@@ -1378,6 +1449,7 @@ mod tests {
             origin_host: None,
             web_service: None,
             icon_key: None,
+            messages: Vec::new(),
         });
 
         let unsuppressed_poll3: Vec<NotificationItem> = poll3_raw
@@ -1411,6 +1483,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 2,
@@ -1428,6 +1501,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
             NotificationItem {
                 id: 3,
@@ -1445,6 +1519,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: None,
+                messages: Vec::new(),
             },
         ];
 
@@ -1558,6 +1633,7 @@ mod tests {
             origin_host: claude.origin_host,
             web_service: claude.web_service,
             icon_key: None,
+            messages: Vec::new(),
         };
         let wa_item = NotificationItem {
             id: 2,
@@ -1575,6 +1651,7 @@ mod tests {
             origin_host: wa.origin_host,
             web_service: wa.web_service,
             icon_key: None,
+            messages: Vec::new(),
         };
 
         let snap = process_notification_items(vec![claude_item, wa_item], 2500, "allowed".to_string());
@@ -1608,6 +1685,7 @@ mod tests {
                 origin_host: None,
                 web_service: None,
                 icon_key: Some(key),
+                messages: Vec::new(),
             });
         }
         let snap = process_notification_items(items, 25_000, "allowed".to_string());
@@ -1663,6 +1741,50 @@ mod tests {
         assert_eq!(browser_prose.source_kind, NotificationSourceKind::Native);
         assert_eq!(browser_prose.origin_host, None);
         assert_eq!(browser_prose.body, "Hey are you free?");
+    }
+
+    #[test]
+    fn preserves_individual_messages_per_app_and_single_dismiss_keeps_siblings() {
+        let manager = NotificationManager::new();
+        let make = |id: u32, title: &str, body: &str, ts: u64, crit: bool| NotificationItem {
+            id,
+            app_name: "WhatsApp".to_string(),
+            app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+            timestamp_ms: ts,
+            is_critical: crit,
+            count: 1,
+            actions: Vec::new(),
+            app_icon: None,
+            underlying_ids: vec![id],
+            messages: vec![NotificationMessageEntry {
+                id,
+                title: title.to_string(),
+                body: body.to_string(),
+                timestamp_ms: ts,
+                is_critical: crit,
+            }],
+            source_kind: NotificationSourceKind::Native,
+            origin_host: None,
+            web_service: None,
+            icon_key: None,
+        };
+
+        let raw = vec![
+            make(11, "Alice", "Hey", 1000, false),
+            make(12, "Bob", "Urgent call", 2000, true),
+        ];
+        let snap = process_notification_items(raw.clone(), 2500, "allowed".to_string());
+        assert_eq!(snap.total_count, 1);
+        assert_eq!(snap.notifications[0].messages.len(), 2);
+        assert_eq!(snap.notifications[0].messages[0].id, 12);
+        assert_eq!(snap.notifications[0].messages[1].id, 11);
+
+        manager.dismiss_single_notification(12);
+        let dismissed = manager.dismissed_ids.lock().unwrap();
+        assert!(dismissed.contains_key(&12));
+        assert!(!dismissed.contains_key(&11));
     }
 }
 

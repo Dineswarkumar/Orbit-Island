@@ -58,22 +58,36 @@ export const ipc = {
       | "notification_hover"
       | "expanded"
       | "drag_targets"
-      | "suppressed"
+      | "suppressed",
+    widthOverride?: number | null,
+    heightOverride?: number | null
   ): Promise<void> => {
     // Compact-family states carry the live pill width so the native hit region hugs the capsule.
     const isCompactFamily =
       state === "compact" || state === "compact_alert" || state === "compact_dual";
     return invoke<void>("set_island_state", {
       state,
-      width: isCompactFamily ? compactWidthHint : null,
+      width: widthOverride ?? (isCompactFamily ? compactWidthHint : null),
+      height: heightOverride ?? null,
     });
   },
 
   updateIslandRegion: async (
-    state: "compact" | "compact_alert" | "compact_dual",
-    width: number
+    state:
+      | "compact"
+      | "compact_alert"
+      | "compact_dual"
+      | "notification"
+      | "notification_hover"
+      | "expanded",
+    width?: number | null,
+    height?: number | null
   ): Promise<void> => {
-    return invoke<void>("update_island_region", { state, width });
+    return invoke<void>("update_island_region", {
+      state,
+      width: width ?? null,
+      height: height ?? null,
+    });
   },
 
   showContextMenu: async (): Promise<boolean> => {
@@ -133,6 +147,10 @@ export const ipc = {
 
   dismissNotification: async (id: number): Promise<void> => {
     return invoke<void>("dismiss_notification", { id });
+  },
+
+  dismissNotificationMessage: async (id: number): Promise<void> => {
+    return invoke<void>("dismiss_notification_message", { id });
   },
 
   clearAllNotifications: async (): Promise<void> => {

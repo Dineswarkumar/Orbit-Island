@@ -4,6 +4,14 @@ export interface NotificationAction {
   isSupported: boolean;
 }
 
+export interface NotificationMessageEntry {
+  id: number;
+  title: string;
+  body: string;
+  timestampMs: number;
+  isCritical: boolean;
+}
+
 export interface NotificationItem {
   id: number;
   appName: string;
@@ -17,6 +25,7 @@ export interface NotificationItem {
   appIcon?: string | null;
   iconKey?: string | null;
   underlyingIds?: number[];
+  messages?: NotificationMessageEntry[];
   sourceKind?: "native" | "web";
   originHost?: string | null;
   webService?: string | null;
