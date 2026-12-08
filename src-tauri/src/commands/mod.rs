@@ -284,6 +284,7 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         .title("ORBIT Settings")
         .inner_size(980.0, 760.0)
         .min_inner_size(760.0, 600.0)
+        .center()
         .background_color(tauri::window::Color(10, 14, 23, 255))
         .resizable(true)
         .decorations(true)
@@ -300,7 +301,7 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn close_settings_window(app: AppHandle) -> Result<(), String> {
+pub async fn close_settings_window(app: AppHandle) -> Result<(), String> {
     if let Some(settings_win) = app.get_webview_window("settings") {
         settings_win.close().map_err(|e| e.to_string())?;
         std::thread::spawn(|| {
@@ -321,12 +322,13 @@ pub fn set_island_state(
     app: AppHandle,
     state: String,
     width: Option<f64>,
+    height: Option<f64>,
 ) -> Result<(), String> {
     let main_win = app
         .get_webview_window("main")
         .ok_or_else(|| "Main island window not found".to_string())?;
 
-    crate::services::window::apply_island_region_sized(&main_win, &state, width)?;
+    crate::services::window::apply_island_region_sized(&main_win, &state, width, height)?;
 
     if state == "compact" {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -378,17 +380,25 @@ pub fn set_island_state(
     Ok(())
 }
 
-/// Resizes only the native hit region of a compact-family state to match the live pill width.
+/// Resizes only the native hit region to match dynamic compact or responsive notification/expanded sheets.
 /// Intentionally does NOT touch z-order, so temporary alert promotion is never disturbed.
 #[tauri::command]
-pub fn update_island_region(app: AppHandle, state: String, width: f64) -> Result<(), String> {
-    if !matches!(state.as_str(), "compact" | "compact_alert" | "compact_dual") {
+pub fn update_island_region(
+    app: AppHandle,
+    state: String,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<(), String> {
+    if !matches!(
+        state.as_str(),
+        "compact" | "compact_alert" | "compact_dual" | "notification" | "notification_hover" | "expanded"
+    ) {
         return Ok(());
     }
     let main_win = app
         .get_webview_window("main")
         .ok_or_else(|| "Main island window not found".to_string())?;
-    crate::services::window::apply_island_region_sized(&main_win, &state, Some(width))
+    crate::services::window::apply_island_region_sized(&main_win, &state, width, height)
 }
 
 #[derive(Default, Clone)]
@@ -509,6 +519,11 @@ pub fn get_notification_state(
 }
 
 #[tauri::command]
+pub fn get_notification_icon(key: String) -> Option<String> {
+    crate::services::icon_resolver::get_icon_by_key(&key)
+}
+
+#[tauri::command]
 pub fn get_notification_access_status() -> Result<String, String> {
     Ok(get_access_status())
 }
@@ -524,6 +539,15 @@ pub fn dismiss_notification(
     notif_manager: tauri::State<'_, Arc<NotificationManager>>,
 ) -> Result<(), String> {
     notif_manager.dismiss_notification(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dismiss_notification_message(
+    id: u32,
+    notif_manager: tauri::State<'_, Arc<NotificationManager>>,
+) -> Result<(), String> {
+    notif_manager.dismiss_single_notification(id);
     Ok(())
 }
 
@@ -1179,8 +1203,33 @@ pub fn activate_app_source(
     app_id: String,
     app_name: String,
     title_hint: Option<String>,
+    origin_host: Option<String>,
+    source_kind: Option<String>,
 ) -> Result<bool, String> {
-    crate::services::window::activate_app_window(&app_id, &app_name, title_hint.as_deref())
+    crate::services::window::activate_app_window_with_origin(
+        &app_id,
+        &app_name,
+        title_hint.as_deref(),
+        origin_host.as_deref(),
+        source_kind.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub fn activate_notification(
+    id: u32,
+    notif_manager: tauri::State<'_, Arc<NotificationManager>>,
+) -> Result<crate::services::activation::ActivationOutcome, String> {
+    let Some(item) = notif_manager.find_notification_by_id(id) else {
+        return Ok(crate::services::activation::ActivationOutcome::NotFound);
+    };
+    let outcome = crate::services::activation::activate_notification_item(&item);
+    crate::services::logger::log_event(
+        "INFO",
+        "notifications",
+        &format!("activate_notification outcome={outcome:?}"),
+    );
+    Ok(outcome)
 }
 
 #[tauri::command]

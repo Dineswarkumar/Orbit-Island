@@ -1,8 +1,24 @@
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  BatteryLow,
+  BatteryWarning,
+  Bluetooth,
+  BluetoothOff,
+  Leaf,
+  MapPin,
+  Plane,
+  Radio,
+  Wifi,
+  WifiOff,
+  X,
+  Zap,
+  ZapOff,
+} from "lucide-react";
 import { AppConfig } from "../../core/types/config";
 import { ThemeMeta } from "../../core/theme";
 import { MediaSessionSnapshot, AudioSpectrumState } from "../../core/types/media";
-import { NotificationItem } from "../../core/types/notifications";
+import { formatActivationOutcome, NotificationItem } from "../../core/types/notifications";
 import { HardwareMetrics } from "../../core/types/hardware";
 import { NotificationBrandIcon } from "./NotificationBrandIcon";
 import { ipc } from "../../core/ipc/client";
@@ -19,12 +35,20 @@ export interface SystemUtilityAlert {
   kind:
     | "charger_on"
     | "charger_off"
+    | "battery_low"
+    | "battery_critical"
+    | "battery_saver_on"
+    | "battery_saver_off"
     | "wifi_on"
     | "wifi_off"
     | "bt_on"
     | "bt_off"
     | "hotspot_on"
     | "hotspot_off"
+    | "airplane_on"
+    | "airplane_off"
+    | "location_on"
+    | "location_off"
     | "call_activity"
     | "timer_done"
     | "download_done"
@@ -48,6 +72,8 @@ interface CompactCapsuleProps {
   setIsNotifHovered: (hovered: boolean) => void;
   onViewNotification: (notif: NotificationItem) => void;
   onDismissNotification: (id: number) => void;
+  onDismissPreviewOnly?: (id: number) => void;
+  onMeasuredNotifHeight?: (height: number | null) => void;
   isMediaActive: boolean;
   mediaSession: MediaSessionSnapshot | null;
   timeDisplay: { timeStr: string; ampm: string };
@@ -96,6 +122,8 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
   setIsNotifHovered,
   onViewNotification,
   onDismissNotification,
+  onDismissPreviewOnly,
+  onMeasuredNotifHeight,
   isMediaActive,
   mediaSession,
   timeDisplay,
@@ -117,6 +145,31 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
   audioSpectrum = null,
   onOpenHome,
 }) => {
+  const [activationStatus, setActivationStatus] = useState<string | null>(null);
+  const activationTimerRef = useRef<number | null>(null);
+
+  const handleActivateNotification = (notifId: number) => {
+    ipc
+      .activateNotification(notifId)
+      .then((outcome) => {
+        setActivationStatus(formatActivationOutcome(outcome));
+        if (activationTimerRef.current !== null) {
+          window.clearTimeout(activationTimerRef.current);
+        }
+        activationTimerRef.current = window.setTimeout(() => setActivationStatus(null), 1800);
+        if (outcome.kind !== "notFound") {
+          onDismissNotification(notifId);
+        }
+      })
+      .catch(() => {
+        setActivationStatus("Couldn't find app");
+        if (activationTimerRef.current !== null) {
+          window.clearTimeout(activationTimerRef.current);
+        }
+        activationTimerRef.current = window.setTimeout(() => setActivationStatus(null), 1800);
+      });
+  };
+
   const isIncomingCall = Boolean(
     transientNotif &&
       /incoming call|voice call|video call|is calling|meeting started/i.test(
@@ -134,6 +187,50 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
 
   const compactContentRef = useRef<HTMLDivElement | null>(null);
   const lastReportedWidthRef = useRef<number>(0);
+  const notifContentRef = useRef<HTMLDivElement | null>(null);
+  const lastReportedNotifHeightRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!onMeasuredNotifHeight) return;
+    if (!transientNotif || !isNotifHovered || !config.notificationsEnabled || isExpanded) {
+      if (lastReportedNotifHeightRef.current !== null) {
+        lastReportedNotifHeightRef.current = null;
+        onMeasuredNotifHeight(null);
+      }
+      return;
+    }
+
+    const measureNotif = () => {
+      const el = notifContentRef.current;
+      if (!el) return;
+      const rawH = Math.ceil(el.scrollHeight) + 4;
+      const clampedH = Math.max(112, Math.min(308, rawH));
+      if (
+        lastReportedNotifHeightRef.current === null ||
+        Math.abs(lastReportedNotifHeightRef.current - clampedH) >= 2
+      ) {
+        lastReportedNotifHeightRef.current = clampedH;
+        onMeasuredNotifHeight(clampedH);
+      }
+    };
+
+    measureNotif();
+    const el = notifContentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => measureNotif());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [
+    onMeasuredNotifHeight,
+    transientNotif?.id,
+    transientNotif?.body,
+    transientNotif?.title,
+    transientNotif?.count,
+    isNotifHovered,
+    config.notificationsEnabled,
+    config.notificationPrivacyScope,
+    isExpanded,
+  ]);
 
   useLayoutEffect(() => {
     if (!onMeasuredCompactWidth) return;
@@ -474,133 +571,134 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
       }}
     >
       {transientNotif && config.notificationsEnabled ? (
-        /* Intermediate Transient 3D Notification Capsule */
+        /* Intermediate Transient 3D Notification Capsule (Image 1 Default & Hover Redesign) */
         <div
-          onClick={() => {
-            ipc
-              .activateAppSource(
-                transientNotif.appId,
-                transientNotif.appName,
-                transientNotif.title
-              )
-              .catch(() => {});
-            onDismissNotification(transientNotif.id);
-          }}
+          ref={notifContentRef}
+          onClick={() => handleActivateNotification(transientNotif.id)}
           onMouseMove={() => {
             if (!isNotifHovered && setIsNotifHovered) {
               setIsNotifHovered(true);
             }
           }}
-          className={`flex flex-col justify-between w-full h-full px-3.5 ${
-            isNotifHovered ? "py-2.5" : "py-1.5"
+          className={`flex flex-col w-full ${
+            isNotifHovered ? "justify-start gap-3 px-[18px] py-3.5" : "h-full justify-between px-3.5 py-2"
           } select-none relative cursor-pointer ${
             isNotifEntering ? "notification-content-enter" : ""
           }`}
-          title={`Click to open ${transientNotif.appName}`}
         >
-          {/* Top Row: Brand Icon + Enlarged Sender/Message Text */}
-          <div className="flex items-center w-full min-w-0 flex-1 overflow-hidden">
-            <NotificationBrandIcon
-              notification={transientNotif}
-              size="compact"
-              fallbackColor={activeThemeMeta.accent}
-            />
+          {/* Top / Body Row */}
+          <div
+            className={`flex ${
+              isNotifHovered ? "items-start" : "items-center"
+            } w-full min-w-0 flex-1`}
+          >
+            <div className={isNotifHovered ? "mt-0.5 shrink-0" : "shrink-0"}>
+              <NotificationBrandIcon
+                notification={transientNotif}
+                size="compact"
+                fallbackColor={activeThemeMeta.accent}
+              />
+            </div>
 
             {/* Text Snippet */}
             <div
-              className={`flex flex-col min-w-0 flex-1 overflow-hidden leading-tight text-left pl-3 justify-center ${
-                privacyLight ? "pr-2" : "pr-1"
+              className={`flex flex-col min-w-0 flex-1 leading-tight text-left pl-3 justify-center ${
+                privacyLight ? "pr-2" : ""
               }`}
             >
-              {config.privacyMode ? (
+              {config.notificationPrivacyScope !== "off" ? (
                 <>
-                  <div className="flex items-center space-x-1.5">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
                     <span
                       className={`${
-                        isNotifHovered ? "text-[13px]" : "text-[10px]"
-                      } font-semibold uppercase tracking-wider truncate transition-all duration-150`}
-                      style={{ color: "var(--island-muted)" }}
+                        isNotifHovered ? "text-[14.5px]" : "text-[13px]"
+                      } font-bold truncate`}
+                      style={{ color: "var(--island-text)" }}
                     >
-                      {transientNotif.appName}
+                      {isIncomingCall ? "Incoming Call" : transientNotif.appName}
                     </span>
-                    {transientNotif.count > 1 && (
-                      <span className="text-[9.5px] px-1 rounded-full bg-white/10 text-white/80 font-bold tabular-nums">
-                        +{transientNotif.count}
-                      </span>
-                    )}
-                    {isIncomingCall ? (
-                      <span className="text-[8.5px] px-1 rounded bg-emerald-500/30 text-emerald-300 font-bold uppercase animate-pulse">
-                        Call
-                      </span>
-                    ) : (
-                      transientNotif.isCritical && (
-                        <span className="text-[8.5px] px-1 rounded bg-rose-500/30 text-rose-300 font-bold uppercase">
-                          Alert
+                    {isNotifHovered && (
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        <span
+                          className="text-[11.5px] font-semibold truncate max-w-[125px]"
+                          style={{ color: "var(--island-muted)" }}
+                        >
+                          {transientNotif.appName}
                         </span>
-                      )
+                        {transientNotif.count > 1 && (
+                          <span className="text-[10.5px] px-1.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-white font-bold tabular-nums">
+                            +{transientNotif.count}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                   <span
                     className={`${
-                      isNotifHovered ? "text-[14.5px]" : "text-[11px]"
-                    } truncate font-bold mt-0.5 transition-all duration-150`}
-                    style={{ color: "var(--island-text)" }}
+                      isNotifHovered
+                        ? "text-[12.5px] whitespace-normal leading-relaxed mt-1.5"
+                        : "text-[11.5px] truncate mt-0.5"
+                    } font-normal`}
+                    style={{ color: "var(--island-body, var(--island-text))" }}
                   >
-                    {isIncomingCall ? "Incoming Call" : "New notification"}
+                    New notification (hidden by Privacy Mode)
                   </span>
                 </>
               ) : (
                 <>
-                  {/* Line 1: Sender / Title + App Name Tag */}
-                  <div className="flex items-center space-x-1.5 min-w-0">
-                    <span
-                      className={`${
-                        isNotifHovered ? "text-[14.5px]" : "text-[11px]"
-                      } font-bold truncate transition-all duration-150`}
-                      style={{ color: "var(--island-text)" }}
-                    >
-                      {transientNotif.title || transientNotif.appName}
-                    </span>
-                    {transientNotif.title &&
-                      transientNotif.title.toLowerCase() !==
-                        transientNotif.appName.toLowerCase() && (
+                  {/* Line 1: Bold Title left; App Name + +N pill on right ONLY when hovered */}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center space-x-1.5 min-w-0">
+                      <span
+                        className={`${
+                          isNotifHovered ? "text-[14.5px]" : "text-[13px]"
+                        } font-bold ${isNotifHovered ? "leading-snug break-words" : "truncate"} transition-all duration-150`}
+                        style={{ color: "var(--island-text)" }}
+                      >
+                        {transientNotif.title || transientNotif.appName}
+                      </span>
+                      {isIncomingCall ? (
+                        <span className="text-[8.5px] px-1.5 rounded-full bg-emerald-500/30 text-emerald-300 font-bold uppercase tracking-wider animate-pulse shrink-0">
+                          Call
+                        </span>
+                      ) : (
+                        transientNotif.isCritical && (
+                          <span className="text-[8.5px] px-1 rounded bg-rose-500/30 text-rose-300 font-bold uppercase shrink-0">
+                            Alert
+                          </span>
+                        )
+                      )}
+                    </div>
+                    {isNotifHovered && (
+                      <div className="flex items-center space-x-1.5 shrink-0">
                         <span
-                          className={`${
-                            isNotifHovered ? "text-[12px]" : "text-[9.5px]"
-                          } truncate font-medium shrink-0 max-w-[115px] transition-all duration-150`}
+                          className="text-[11.5px] font-semibold truncate max-w-[130px]"
                           style={{ color: "var(--island-muted)" }}
                         >
-                          · {transientNotif.appName}
+                          {transientNotif.appName}
                         </span>
-                      )}
-                    {transientNotif.count > 1 && (
-                      <span className="text-[9.5px] px-1.5 rounded-full bg-white/10 text-white/85 font-bold tabular-nums shrink-0">
-                        +{transientNotif.count}
-                      </span>
-                    )}
-                    {isIncomingCall ? (
-                      <span className="text-[8.5px] px-1.5 rounded-full bg-emerald-500/30 text-emerald-300 font-bold uppercase tracking-wider animate-pulse shrink-0">
-                        📞 Call
-                      </span>
-                    ) : (
-                      transientNotif.isCritical && (
-                        <span className="text-[8.5px] px-1 rounded bg-rose-500/30 text-rose-300 font-bold uppercase shrink-0">
-                          Alert
-                        </span>
-                      )
+                        {(transientNotif.count > 1 || (transientNotif.messages?.length ?? 0) > 1) && (
+                          <span
+                            className="text-[10.5px] px-1.5 py-0.5 rounded-full bg-white/15 border border-white/25 font-bold tabular-nums"
+                            style={{ color: "var(--island-text)" }}
+                          >
+                            +{Math.max(transientNotif.count, transientNotif.messages?.length ?? 1)}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
-                  {/* Line 2: Actual Received Message Body */}
-                  <span
+                  {/* Line 2: 2-line preview when resting; full untruncated body when hovered */}
+                  <div
                     className={`${
                       isNotifHovered
-                        ? "text-[13px] line-clamp-2 whitespace-normal leading-snug mt-0.5 pb-0.5"
-                        : "text-[10.5px] truncate mt-0.5"
-                    } font-medium transition-all duration-150`}
-                    style={{ color: "var(--island-muted)" }}
+                        ? "text-[12.5px] whitespace-pre-wrap break-words leading-relaxed mt-1.5 max-h-[184px] overflow-y-auto pr-0.5 select-text"
+                        : "text-[11.5px] line-clamp-2 leading-snug mt-0.5"
+                    } font-normal transition-all duration-150`}
+                    style={{ color: "var(--island-body, var(--island-text))" }}
                   >
                     {transientNotif.body || transientNotif.title}
-                  </span>
+                  </div>
                 </>
               )}
 
@@ -634,39 +732,15 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
             )}
           </div>
 
-          {/* Bottom Extra-Opening Action Row */}
+          {/* Bottom Hovered Action Row: [↗ View] ... [× Dismiss] */}
           {isNotifHovered && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-between w-full pt-1.5 mt-1 border-t border-white/15 shrink-0 relative z-30"
+              className="flex items-center justify-between w-full pt-2.5 mt-2 border-t border-white/15 shrink-0 relative z-30"
             >
-              <div className="flex items-center space-x-1.5">
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    ipc
-                      .activateAppSource(
-                        transientNotif.appId,
-                        transientNotif.appName,
-                        transientNotif.title
-                      )
-                      .catch(() => {});
-                    onDismissNotification(transientNotif.id);
-                  }}
-                  className={`px-3.5 py-1 rounded-lg text-[11.5px] font-bold orbit-keep-white transition-all cursor-pointer ${
-                    isIncomingCall
-                      ? "bg-gradient-to-b from-emerald-500 to-emerald-600 text-white border border-white/80 shadow-[0_2px_8px_rgba(16,185,129,0.4),inset_0_1px_1px_rgba(255,255,255,0.6)] hover:brightness-110"
-                      : "bg-gradient-to-b from-blue-500 to-blue-600 text-white border border-white/80 shadow-[0_2px_8px_rgba(37,99,235,0.4),inset_0_1px_1px_rgba(255,255,255,0.6)] hover:brightness-110"
-                  }`}
-                  title={isIncomingCall ? "Answer / Open Call window" : `Open ${transientNotif.appName}`}
-                >
-                  {isIncomingCall ? "Answer / Open Call" : "Open"}
-                </button>
+              <div className="flex items-center space-x-2">
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -675,12 +749,33 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                     e.stopPropagation();
                     onViewNotification?.(transientNotif);
                   }}
-                  className="px-2.5 py-1 rounded-lg text-[11.5px] font-bold orbit-pill-badge-3d hover:brightness-110 transition-all cursor-pointer"
-                  style={{ color: "var(--island-text)" }}
-                  title="View full details inside ORBIT"
+                  className="px-4 py-1.5 rounded-full text-[12px] font-bold flex items-center space-x-1.5 backdrop-blur-md transition-all cursor-pointer border hover:!bg-sky-500/40 hover:!border-sky-300/85 hover:!text-white hover:shadow-[0_0_16px_rgba(56,189,248,0.55)]"
+                  style={{
+                    color: "var(--island-text)",
+                    backgroundColor: "color-mix(in srgb, var(--theme-accent) 22%, rgba(15, 23, 42, 0.45))",
+                    borderColor: "color-mix(in srgb, var(--theme-accent) 65%, transparent)",
+                    boxShadow: "0 0 14px color-mix(in srgb, var(--theme-accent) 32%, transparent), inset 0 1px 0 rgba(255,255,255,0.22)",
+                  }}
+                  aria-label="View full notification in Expanded Island"
                 >
-                  View
+                  <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={2.3} />
+                  <span>{activationStatus ?? "View"}</span>
                 </button>
+                {isIncomingCall && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleActivateNotification(transientNotif.id);
+                    }}
+                    className="px-3.5 py-1.5 rounded-full text-[11.5px] font-bold bg-emerald-500/30 text-emerald-100 border border-emerald-400/55 hover:bg-emerald-500/50 transition-all cursor-pointer backdrop-blur-md"
+                    aria-label="Answer or Open Call window"
+                  >
+                    Answer / Open
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -688,13 +783,18 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDismissNotification(transientNotif.id);
+                  if (onDismissPreviewOnly) {
+                    onDismissPreviewOnly(transientNotif.id);
+                  } else {
+                    onDismissNotification(transientNotif.id);
+                  }
                 }}
-                className="px-3.5 py-1 rounded-lg text-[11.5px] font-bold orbit-pill-badge-3d hover:!bg-rose-500/25 hover:!text-rose-200 transition-all cursor-pointer"
+                className="px-4 py-1.5 rounded-full text-[12px] font-semibold orbit-pill-badge-3d flex items-center space-x-1.5 backdrop-blur-md hover:!bg-rose-500/35 hover:!border-rose-400/80 hover:!text-rose-100 hover:shadow-[0_0_14px_rgba(244,63,94,0.45)] transition-all cursor-pointer"
                 style={{ color: "var(--island-text)" }}
-                title="Dismiss from ORBIT"
+                aria-label="Dismiss popup"
               >
-                Dismiss
+                <X className="w-3.5 h-3.5 opacity-85" strokeWidth={2.2} />
+                <span>Dismiss</span>
               </button>
             </div>
           )}
@@ -791,71 +891,67 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
             </div>
           </div>
         ) : (
-          /* Sleek 3D Compact Utility Pill */
-          <div className="w-full h-full flex items-center justify-center px-3 select-none relative">
+          /* Upgraded Sleek 3D Compact Utility Pill */
+          <div className="w-full h-full flex items-center justify-center px-3.5 select-none relative">
             <div
               ref={compactContentRef}
               className="inline-flex items-center space-x-2.5 min-w-0 shrink-0"
             >
               <div
-                className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+                className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
                 style={{
-                  backgroundColor: `${utilityAlert.color}22`,
-                  border: `1px solid ${utilityAlert.color}66`,
+                  backgroundColor: `${utilityAlert.color}26`,
+                  border: `1.5px solid ${utilityAlert.color}88`,
+                  boxShadow: `0 0 10px ${utilityAlert.color}40`,
                   color: utilityAlert.color,
                 }}
               >
-                {(utilityAlert.kind === "charger_on" || utilityAlert.kind === "charger_off") && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                  </svg>
+                {utilityAlert.kind === "charger_on" && <Zap className="w-4 h-4" strokeWidth={2.4} />}
+                {utilityAlert.kind === "charger_off" && <ZapOff className="w-4 h-4" strokeWidth={2.4} />}
+                {utilityAlert.kind === "battery_low" && <BatteryLow className="w-4 h-4" strokeWidth={2.4} />}
+                {utilityAlert.kind === "battery_critical" && <BatteryWarning className="w-4 h-4 animate-pulse" strokeWidth={2.4} />}
+                {(utilityAlert.kind === "battery_saver_on" || utilityAlert.kind === "battery_saver_off") && (
+                  <Leaf className="w-4 h-4" strokeWidth={2.4} />
                 )}
-                {(utilityAlert.kind === "wifi_on" || utilityAlert.kind === "wifi_off") && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-                    <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-                    <line x1="12" y1="20" x2="12.01" y2="20" />
-                  </svg>
-                )}
-                {(utilityAlert.kind === "bt_on" || utilityAlert.kind === "bt_off") && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" />
-                  </svg>
-                )}
+                {utilityAlert.kind === "wifi_on" && <Wifi className="w-4 h-4" strokeWidth={2.4} />}
+                {utilityAlert.kind === "wifi_off" && <WifiOff className="w-4 h-4" strokeWidth={2.4} />}
+                {utilityAlert.kind === "bt_on" && <Bluetooth className="w-4 h-4" strokeWidth={2.4} />}
+                {utilityAlert.kind === "bt_off" && <BluetoothOff className="w-4 h-4" strokeWidth={2.4} />}
                 {(utilityAlert.kind === "hotspot_on" || utilityAlert.kind === "hotspot_off") && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="2" />
-                    <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
-                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14" />
-                  </svg>
+                  <Radio className="w-4 h-4" strokeWidth={2.4} />
+                )}
+                {(utilityAlert.kind === "airplane_on" || utilityAlert.kind === "airplane_off") && (
+                  <Plane className="w-4 h-4" strokeWidth={2.4} />
+                )}
+                {(utilityAlert.kind === "location_on" || utilityAlert.kind === "location_off") && (
+                  <MapPin className="w-4 h-4" strokeWidth={2.4} />
                 )}
                 {utilityAlert.kind === "call_activity" && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 3.09 5.18 2 2 0 0 1 5.08 3h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.63a2 2 0 0 1-.45 2.11L9 10.71a16 16 0 0 0 4.29 4.29l1.25-1.25a2 2 0 0 1 2.11-.45c.85.29 1.73.5 2.63.62A2 2 0 0 1 22 16.92z" />
                   </svg>
                 )}
                 {utilityAlert.kind === "download_done" && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                     <polyline points="7 10 12 15 17 10" />
                     <line x1="12" y1="15" x2="12" y2="3" />
                   </svg>
                 )}
                 {utilityAlert.kind === "stealth_on" && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
                     <line x1="1" y1="1" x2="23" y2="23" />
                   </svg>
                 )}
                 {utilityAlert.kind === "stealth_off" && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                     <circle cx="12" cy="12" r="3" />
                   </svg>
                 )}
                 {utilityAlert.kind === "event_due" && (
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
                     <line x1="16" y1="2" x2="16" y2="6" />
                     <line x1="8" y1="2" x2="8" y2="6" />
@@ -864,11 +960,11 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                 )}
               </div>
               <div className="flex flex-col min-w-0 leading-tight">
-                <span className="text-[10.5px] font-bold text-white leading-tight truncate">
+                <span className="text-[11.5px] font-bold leading-tight truncate" style={{ color: "var(--island-text)" }}>
                   {utilityAlert.label}
                 </span>
                 <span
-                  className="text-[9px] font-semibold leading-tight truncate"
+                  className="text-[10px] font-semibold leading-tight truncate"
                   style={{ color: utilityAlert.color }}
                 >
                   {utilityAlert.detail}

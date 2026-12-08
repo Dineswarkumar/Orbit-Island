@@ -1,6 +1,6 @@
 [package]
 name = "orbit"
-version = "3.2.7"
+version = "3.3.7"
 description = "ORBIT Dynamic Island"
 authors = ["User"]
 edition = "2024"
@@ -44,6 +44,7 @@ windows-sys = { version = "0.59", features = [
 windows = { version = "0.62", features = [
     "ApplicationModel",
     "ApplicationModel_DataTransfer",
+    "Devices_Radios",
     "Media_Control",
     "Storage_Streams",
     "Foundation",
@@ -51,7 +52,10 @@ windows = { version = "0.62", features = [
     "Storage",
     "UI_Notifications",
     "UI_Notifications_Management",
+    "Web_Http",
+    "Web_Http_Headers",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_KernelStreaming",
@@ -70,8 +74,10 @@ windows-core = "0.62"
 windows-collections = "0.3"
 webview2-com = "0.39"
 base64 = "0.22"
+png = "0.17"
+ico = "0.5"
 tokio = { version = "1", features = ["sync", "time", "rt"] }
-rusqlite = { version = "0.33", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustfft = "6"
 
 [features]
@@ -83,4 +89,3 @@ strip = true
 lto = "thin"
 codegen-units = 1
 opt-level = "s"
-panic = "abort"

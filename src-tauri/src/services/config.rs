@@ -26,9 +26,11 @@ pub struct AppConfig {
     pub show_system_tray_icon: bool,
     pub launch_at_startup: bool,
     pub show_hardware_monitor: bool,
+    pub show_system_utility_status: bool,
     pub transparency_mode: String,
     pub notifications_enabled: bool,
     pub privacy_mode: bool,
+    pub notification_privacy_scope: String,
     pub notification_preview_duration_sec: u32,
     pub show_privacy_indicators: bool,
     pub blocked_apps: Vec<String>,
@@ -104,6 +106,9 @@ impl AppConfig {
         }
         if self.notification_preview_duration_sec < 2 || self.notification_preview_duration_sec > 30 {
             return Err("Invalid notification preview duration".to_string());
+        }
+        if !["off", "previews_only", "everywhere"].contains(&self.notification_privacy_scope.as_str()) {
+            return Err("Unsupported notification privacy scope".to_string());
         }
         if ![20, 50, 80, 100].contains(&self.surface_opacity) {
             return Err("Unsupported surface opacity preset. Must be 20, 50, 80, or 100".to_string());
@@ -183,9 +188,11 @@ impl Default for AppConfig {
             show_system_tray_icon: true,
             launch_at_startup: false,
             show_hardware_monitor: true,
+            show_system_utility_status: true,
             transparency_mode: "glass".to_string(),
             notifications_enabled: true,
             privacy_mode: false,
+            notification_privacy_scope: "off".to_string(),
             notification_preview_duration_sec: 4,
             show_privacy_indicators: true,
             blocked_apps: Vec::new(),
@@ -241,7 +248,13 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
             if path.exists() {
                 match fs::read_to_string(&path) {
                     Ok(content) => match serde_json::from_str::<AppConfig>(&content) {
-                        Ok(config) if config.validate().is_ok() => config,
+                        Ok(mut config) if config.validate().is_ok() => {
+                            // Migrate configs written before the scope selector existed.
+                            if config.privacy_mode && config.notification_privacy_scope == "off" {
+                                config.notification_privacy_scope = "everywhere".to_string();
+                            }
+                            config
+                        }
                         Ok(_) => {
                             log::warn!("Ignoring invalid ORBIT config values; using defaults");
                             AppConfig::default()
