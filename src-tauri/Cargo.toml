@@ -1,6 +1,6 @@
 [package]
 name = "orbit"
-version = "3.3.6"
+version = "3.3.7"
 description = "ORBIT Dynamic Island"
 authors = ["User"]
 edition = "2024"
@@ -77,7 +77,7 @@ base64 = "0.22"
 png = "0.17"
 ico = "0.5"
 tokio = { version = "1", features = ["sync", "time", "rt"] }
-rusqlite = { version = "0.33", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustfft = "6"
 
 [features]

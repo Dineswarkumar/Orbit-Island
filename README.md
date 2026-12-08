@@ -8,7 +8,7 @@
 [![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-1.90%2B-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Version](https://img.shields.io/badge/Version-3.3.6-emerald)](#)
+[![Version](https://img.shields.io/badge/Version-3.3.7-emerald)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -45,8 +45,9 @@ The screenshots below show ORBIT's earlier light and dark Liquid Glass themes, n
 
 Dragging files onto ORBIT opens a horizontal target tray that follows the selected glass or opaque theme. Targets include Shelf, Windows Share, Open, Open with, File Explorer, Print, and up to six pinned web destinations. Windows Share passes the selected files to Windows, which lists compatible installed share targets such as Outlook/Mail, WhatsApp, Teams, Nearby Sharing, and OneNote when available for that Windows version, account, app installation, and file type. ORBIT cannot force an app to appear or control the app's recipient/compose screen; Windows and the destination app handle that next step. A pinned web destination saves the files to Shelf, opens the site, and reveals the saved file for manual upload; websites do not receive automatic file attachments. Saved Shelf files can also be sent to Windows Open with or opened beside a pinned site. Shelf can keep a path reference without copying file data, or make a managed copy limited by available storage. Text and links can be saved to Shelf with a per-item keep-after-restart option. ORBIT does not monitor the clipboard in the background. Drag-to-expand can be switched off in Settings.
 
-### Version 3.3.6 reliability and performance
+### Version 3.3.7 security, reliability, and performance
 
+- Updated vulnerable Rust dependencies, including the bundled SQLite version, and added RustSec auditing to CI.
 - Release worker threads retain panic recovery, so a worker panic can be supervised instead of aborting the whole app.
 - Live backdrop sampling is sequential and runs less often while idle, avoiding overlapping native captures and unnecessary IPC work.
 - The notification poller reads the in-memory config snapshot rather than reopening the config file every second.
