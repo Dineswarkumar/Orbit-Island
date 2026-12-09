@@ -375,7 +375,7 @@ pub fn apply_island_region_sized(
         }
         "expanded" => {
             let w = compact_width.unwrap_or(428.0).clamp(374.0, 480.0);
-            let h = region_height.unwrap_or(198.0).clamp(180.0, 336.0);
+            let h = region_height.unwrap_or(198.0).clamp(152.0, 336.0);
             aligned_bounds(w, h, 40.0)
         }
         "drag_targets" => aligned_bounds(828.0, 190.0, 52.0),
@@ -730,6 +730,7 @@ pub fn set_window_capture_stealth<R: tauri::Runtime>(
 pub struct LiveBackdropSnapshot {
     pub data_url: String,
     pub avg_luminance: f32,
+    pub hash: String,
 }
 
 // Capture resolution for the live glass backdrop. 3:4 of the 400x188 island window keeps the
@@ -1060,6 +1061,7 @@ fn get_wallpaper_crop(
 #[cfg(target_os = "windows")]
 pub fn capture_live_backdrop(
     window: &WebviewWindow,
+    last_hash: Option<&str>,
 ) -> Result<Option<LiveBackdropSnapshot>, String> {
     use base64::Engine;
     use windows_sys::Win32::Foundation::{HWND, RECT};
@@ -1289,6 +1291,17 @@ pub fn capture_live_backdrop(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hasher::write(&mut hasher, bgra_slice);
     let current_hash = std::hash::Hasher::finish(&hasher);
+    let current_hash_hex = format!("{current_hash:016x}");
+
+    if last_hash == Some(current_hash_hex.as_str()) {
+        unsafe {
+            SelectObject(hdc_comp, old_comp);
+            DeleteDC(hdc_comp);
+            DeleteObject(dib_comp as HGDIOBJ);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+        }
+        return Ok(None);
+    }
 
     static LAST_SNAPSHOT: std::sync::Mutex<Option<(u64, LiveBackdropSnapshot)>> = std::sync::Mutex::new(None);
     if let Ok(guard) = LAST_SNAPSHOT.lock() {
@@ -1365,6 +1378,7 @@ pub fn capture_live_backdrop(
     let snapshot = LiveBackdropSnapshot {
         data_url,
         avg_luminance,
+        hash: current_hash_hex,
     };
 
     if let Ok(mut guard) = LAST_SNAPSHOT.lock() {
@@ -1377,6 +1391,7 @@ pub fn capture_live_backdrop(
 #[cfg(not(target_os = "windows"))]
 pub fn capture_live_backdrop(
     _window: &WebviewWindow,
+    _last_hash: Option<&str>,
 ) -> Result<Option<LiveBackdropSnapshot>, String> {
     Ok(None)
 }

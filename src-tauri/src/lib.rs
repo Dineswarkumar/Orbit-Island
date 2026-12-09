@@ -13,8 +13,8 @@ use commands::{
     open_settings_window, open_shelf_file, pick_and_import_calendar, pick_shelf_file,
     pin_media_source, remove_shelf_item, request_notification_access, reveal_diagnostic_log,
     save_config, save_dropped_web_asset, send_files_to_onedrive, set_island_state, share_files,
-    show_context_menu, show_shelf_file_in_folder, start_shelf_file_drag, toggle_reminder,
-    trigger_privacy_test, update_island_region, MediaState,
+    show_context_menu, show_shelf_file_in_folder, start_lan_share, start_shelf_file_drag,
+    stop_lan_share, toggle_reminder, trigger_privacy_test, update_island_region, MediaState,
 };
 use services::config::load_config;
 use services::notifications::NotificationManager;
@@ -1026,6 +1026,8 @@ pub fn run() {
             start_shelf_file_drag,
             copy_files_to_clipboard,
             send_files_to_onedrive,
+            start_lan_share,
+            stop_lan_share,
             save_dropped_web_asset,
             remove_shelf_item,
             open_shelf_file,

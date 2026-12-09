@@ -5,6 +5,9 @@ import {
   BatteryWarning,
   Bluetooth,
   BluetoothOff,
+  Check,
+  Copy,
+  ExternalLink,
   Leaf,
   MapPin,
   Plane,
@@ -23,6 +26,11 @@ import { HardwareMetrics } from "../../core/types/hardware";
 import { NotificationBrandIcon } from "./NotificationBrandIcon";
 import { ipc } from "../../core/ipc/client";
 import { resolveCompactRightSlot } from "../../core/utils/compactSlot";
+import {
+  extractLinks,
+  extractOtpCode,
+  getAppHeadingColor,
+} from "../../core/utils/notificationFormatting";
 
 export interface WeatherGlance {
   tempC: number;
@@ -94,12 +102,17 @@ interface CompactCapsuleProps {
   onMeasuredCompactWidth?: (width: number) => void;
   audioSpectrum?: AudioSpectrumState | null;
   onOpenHome?: () => void;
+  isLightGlass?: boolean;
 }
 
 const formatTimerCountdown = (totalSecs: number) => {
   if (isNaN(totalSecs) || totalSecs <= 0) return "0:00";
-  const mins = Math.floor(totalSecs / 60);
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
   const secs = Math.floor(totalSecs % 60);
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
   return `${mins}:${String(secs).padStart(2, "0")}`;
 };
 
@@ -144,8 +157,10 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
   onMeasuredCompactWidth,
   audioSpectrum = null,
   onOpenHome,
+  isLightGlass = false,
 }) => {
   const [activationStatus, setActivationStatus] = useState<string | null>(null);
+  const [copiedOtp, setCopiedOtp] = useState(false);
   const activationTimerRef = useRef<number | null>(null);
 
   const handleActivateNotification = (notifId: number) => {
@@ -232,15 +247,28 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
     isExpanded,
   ]);
 
+  const hasTransientNotif = Boolean(transientNotif && config.notificationsEnabled);
+  const hasUtilityAlert = Boolean(utilityAlert);
+  const hasTimer = timerRemainingSecs > 0;
+
   useLayoutEffect(() => {
     if (!onMeasuredCompactWidth) return;
+    // Force a fresh width sync whenever compact sub-mode switches (media <-> clock <-> utility <-> timer).
+    lastReportedWidthRef.current = 0;
+    let rafId: number | null = null;
 
     const measureAndReport = () => {
       const el = compactContentRef.current;
-      if (!el) return;
+      if (!el) {
+        rafId = window.requestAnimationFrame(measureAndReport);
+        return;
+      }
       // Use untransformed layout width (offsetWidth/scrollWidth) so 3D collapse transforms (scale(0.85) / rotateX) never clip content!
       const rawWidth = Math.ceil(Math.max(el.offsetWidth, el.scrollWidth));
-      if (rawWidth <= 0) return;
+      if (rawWidth <= 0) {
+        rafId = window.requestAnimationFrame(measureAndReport);
+        return;
+      }
 
       const padding = 26; // 13px left + 13px right padding
       const finalWidth = Math.max(82, Math.min(336, rawWidth + padding));
@@ -253,7 +281,11 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
     measureAndReport();
 
     const el = compactContentRef.current;
-    if (!el) return;
+    if (!el) {
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+      };
+    }
 
     const ro = new ResizeObserver(() => {
       measureAndReport();
@@ -262,10 +294,14 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
 
     return () => {
       ro.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
   }, [
     onMeasuredCompactWidth,
     isExpanded,
+    hasTransientNotif,
+    hasUtilityAlert,
+    hasTimer,
     timeDisplay.timeStr,
     timeDisplay.ampm,
     weatherInfo?.tempC,
@@ -281,6 +317,8 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
     hardwareMetrics?.networkUploadSpeedBps,
     Boolean(privacyLight),
     isMediaActive,
+    mediaSession?.source_id,
+    mediaSession?.playback_status,
     mediaSession?.track.title,
     mediaSession?.track.artist,
     timerRemainingSecs,
@@ -570,7 +608,16 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
           : "opacity 180ms ease-out 70ms, transform 240ms cubic-bezier(0.22, 1.18, 0.36, 1) 60ms, visibility 0ms linear 0ms",
       }}
     >
-      {transientNotif && config.notificationsEnabled ? (
+      {transientNotif && config.notificationsEnabled ? (() => {
+        const headingColor = getAppHeadingColor(transientNotif, isLightGlass);
+        const allowSmartContent = config.notificationPrivacyScope === "off";
+        const detectedOtp = allowSmartContent
+          ? extractOtpCode(transientNotif.title || "", transientNotif.body || "")
+          : null;
+        const detectedLinks = allowSmartContent
+          ? extractLinks(transientNotif.body || transientNotif.title || "").slice(0, 2)
+          : [];
+        return (
         /* Intermediate Transient 3D Notification Capsule (Image 1 Default & Hover Redesign) */
         <div
           ref={notifContentRef}
@@ -613,7 +660,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                       className={`${
                         isNotifHovered ? "text-[14.5px]" : "text-[13px]"
                       } font-bold truncate`}
-                      style={{ color: "var(--island-text)" }}
+                      style={{ color: headingColor }}
                     >
                       {isIncomingCall ? "Incoming Call" : transientNotif.appName}
                     </span>
@@ -653,7 +700,7 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                         className={`${
                           isNotifHovered ? "text-[14.5px]" : "text-[13px]"
                         } font-bold ${isNotifHovered ? "leading-snug break-words" : "truncate"} transition-all duration-150`}
-                        style={{ color: "var(--island-text)" }}
+                        style={{ color: headingColor }}
                       >
                         {transientNotif.title || transientNotif.appName}
                       </span>
@@ -692,13 +739,61 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
                   <div
                     className={`${
                       isNotifHovered
-                        ? "text-[12.5px] whitespace-pre-wrap break-words leading-relaxed mt-1.5 max-h-[184px] overflow-y-auto pr-0.5 select-text"
+                        ? "text-[12.5px] whitespace-pre-wrap break-words leading-relaxed mt-1.5 max-h-[168px] overflow-y-auto pr-0.5 select-text"
                         : "text-[11.5px] line-clamp-2 leading-snug mt-0.5"
                     } font-normal transition-all duration-150`}
                     style={{ color: "var(--island-body, var(--island-text))" }}
                   >
                     {transientNotif.body || transientNotif.title}
                   </div>
+                  {isNotifHovered && (detectedOtp || detectedLinks.length > 0) && (
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex flex-wrap items-center gap-1.5 mt-2"
+                    >
+                      {detectedOtp && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigator.clipboard
+                              ?.writeText(detectedOtp)
+                              .then(() => {
+                                setCopiedOtp(true);
+                                window.setTimeout(() => setCopiedOtp(false), 1800);
+                              })
+                              .catch(() => {});
+                          }}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center space-x-1 border backdrop-blur-md transition-all cursor-pointer bg-emerald-500/20 border-emerald-400/55 text-emerald-200 hover:!bg-emerald-500/40 hover:!text-white"
+                          title={`Copy OTP ${detectedOtp}`}
+                        >
+                          {copiedOtp ? (
+                            <Check className="w-3 h-3" strokeWidth={2.4} />
+                          ) : (
+                            <Copy className="w-3 h-3" strokeWidth={2.2} />
+                          )}
+                          <span>{copiedOtp ? `Copied ${detectedOtp}` : `Copy OTP • ${detectedOtp}`}</span>
+                        </button>
+                      )}
+                      {detectedLinks.map((link) => (
+                        <button
+                          key={link.url}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            ipc.openExternalUrl(link.url).catch(() => {});
+                          }}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center space-x-1 border backdrop-blur-md transition-all cursor-pointer bg-sky-500/20 border-sky-400/50 text-sky-200 hover:!bg-sky-500/40 hover:!text-white max-w-[175px]"
+                          title={link.url}
+                        >
+                          <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                          <span className="truncate">{link.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
 
@@ -799,7 +894,8 @@ export const CompactCapsule: React.FC<CompactCapsuleProps> = ({
             </div>
           )}
         </div>
-      ) : utilityAlert ? (
+        );
+      })() : utilityAlert ? (
         utilityAlert.kind === "timer_done" ? (
           /* Prominent Timer Completed Celebration */
           <div

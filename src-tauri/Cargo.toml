@@ -1,6 +1,6 @@
 [package]
 name = "orbit"
-version = "3.3.7"
+version = "3.3.10"
 description = "ORBIT Dynamic Island"
 authors = ["User"]
 edition = "2024"
@@ -79,6 +79,7 @@ ico = "0.5"
 tokio = { version = "1", features = ["sync", "time", "rt"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustfft = "6"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [features]
 default = ["custom-protocol"]

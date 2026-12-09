@@ -290,6 +290,7 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         .decorations(true)
         .always_on_top(false)
         .skip_taskbar(false)
+        .additional_browser_args("--js-flags=--max-old-space-size=96 --disable-gpu-shader-disk-cache --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache,Translate")
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -330,7 +331,7 @@ pub fn set_island_state(
 
     crate::services::window::apply_island_region_sized(&main_win, &state, width, height)?;
 
-    if state == "compact" {
+    if state == "compact" || state == "compact_dual" {
         use std::sync::atomic::{AtomicU64, Ordering};
         static LAST_COMPACT_TRIM_SECS: AtomicU64 = AtomicU64::new(0);
         let now_secs = std::time::SystemTime::now()
@@ -343,10 +344,7 @@ pub fn set_island_state(
                 .compare_exchange(prev, now_secs, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
         {
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_secs(3));
-                let _ = crate::services::hardware::trim_own_process_tree();
-            });
+            crate::apply_low_memory_webview_target(&main_win);
         }
     }
 
@@ -1255,13 +1253,14 @@ pub fn reveal_diagnostic_log() -> Result<String, String> {
 #[tauri::command]
 pub async fn get_live_backdrop(
     app: AppHandle,
+    last_hash: Option<String>,
 ) -> Result<Option<crate::services::window::LiveBackdropSnapshot>, String> {
     let target_win = app
         .get_webview_window("main")
         .ok_or_else(|| "Island main window not found".to_string())?;
     // The sampler waits a few milliseconds for DWM, so it must never run on the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
-        crate::services::window::capture_live_backdrop(&target_win)
+        crate::services::window::capture_live_backdrop(&target_win, last_hash.as_deref())
     })
     .await
     .map_err(|e| format!("Live backdrop task failed: {e}"))?
@@ -1394,6 +1393,19 @@ pub async fn get_weather() -> Result<WeatherGlance, String> {
     }
 
     Ok(result)
+}
+
+#[tauri::command]
+pub fn start_lan_share(
+    paths: Vec<String>,
+) -> Result<crate::services::lan_share::LanShareSession, String> {
+    crate::services::lan_share::start_lan_share(paths)
+}
+
+#[tauri::command]
+pub fn stop_lan_share() -> Result<(), String> {
+    crate::services::lan_share::stop_lan_share();
+    Ok(())
 }
 
 #[cfg(test)]

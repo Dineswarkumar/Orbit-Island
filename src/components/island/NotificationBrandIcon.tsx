@@ -421,7 +421,7 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
             src={resolvedIcon}
             alt={notification.appName}
             draggable={false}
-            className={`w-full h-full object-contain ${isChip ? "scale-[1.15]" : "scale-[1.2]"} drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]`}
+            className="w-full h-full object-contain scale-[1.04] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
           />
         </div>
       ) : (
@@ -460,7 +460,7 @@ export const NotificationBrandIcon: React.FC<NotificationBrandIconProps> = ({
           src={resolvedIcon}
           alt={notification.appName}
           draggable={false}
-          className={`w-full h-full object-contain ${isChip ? "scale-[1.16]" : "scale-[1.26]"} drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]`}
+          className="w-full h-full object-contain scale-[1.04] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
         />
       </div>
     );

@@ -21,6 +21,10 @@ pub struct MediaControls {
     pub can_skip_next: bool,
     pub can_skip_previous: bool,
     pub can_seek: bool,
+    #[serde(default)]
+    pub can_shuffle: bool,
+    #[serde(default)]
+    pub is_shuffle_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -335,6 +339,12 @@ mod win {
             _ => "stopped",
         }.to_string();
 
+        let is_shuffle_active = playback_info
+            .IsShuffleActive()
+            .ok()
+            .and_then(|v| v.Value().ok())
+            .unwrap_or(false);
+
         let ctrl_flags = playback_info.Controls().ok();
         let controls = MediaControls {
             can_play: ctrl_flags.as_ref().and_then(|c| c.IsPlayEnabled().ok()).unwrap_or(false),
@@ -342,6 +352,8 @@ mod win {
             can_skip_next: ctrl_flags.as_ref().and_then(|c| c.IsNextEnabled().ok()).unwrap_or(false),
             can_skip_previous: ctrl_flags.as_ref().and_then(|c| c.IsPreviousEnabled().ok()).unwrap_or(false),
             can_seek: ctrl_flags.as_ref().and_then(|c| c.IsPlaybackPositionEnabled().ok()).unwrap_or(false),
+            can_shuffle: ctrl_flags.as_ref().and_then(|c| c.IsShuffleEnabled().ok()).unwrap_or(false),
+            is_shuffle_active,
         };
 
         let props = target_session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
@@ -529,6 +541,18 @@ mod win {
             }
             "previous" => {
                 let op = target.TrySkipPreviousAsync().map_err(|e| e.to_string())?;
+                op.join().map_err(|e| e.to_string())?;
+            }
+            "shuffle" => {
+                let current = target
+                    .GetPlaybackInfo()
+                    .ok()
+                    .and_then(|p| p.IsShuffleActive().ok())
+                    .and_then(|v| v.Value().ok())
+                    .unwrap_or(false);
+                let op = target
+                    .TryChangeShuffleActiveAsync(!current)
+                    .map_err(|e| e.to_string())?;
                 op.join().map_err(|e| e.to_string())?;
             }
             _ => return Err(format!("Unsupported media command: {command}")),

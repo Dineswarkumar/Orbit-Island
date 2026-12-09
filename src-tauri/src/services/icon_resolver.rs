@@ -192,6 +192,74 @@ fn decode_png_non_blank(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, rgba))
 }
 
+/// Crops away excess transparent padding around an RGBA glyph so icons from different
+/// apps (e.g. padded UWP tiles vs full-bleed icons) render at uniform visual scale.
+pub fn trim_transparent_padding_rgba(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Option<(u32, u32, Vec<u8>)> {
+    if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
+        return None;
+    }
+
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut has_visible = false;
+
+    for y in 0..height {
+        for x in 0..width {
+            let alpha = rgba[((y * width + x) * 4 + 3) as usize];
+            if alpha >= 16 {
+                has_visible = true;
+                if x < min_x {
+                    min_x = x;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                if y < min_y {
+                    min_y = y;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+        }
+    }
+
+    if !has_visible {
+        return None;
+    }
+
+    let bw = max_x - min_x + 1;
+    let bh = max_y - min_y + 1;
+    let side = bw.max(bh);
+
+    // Only crop when significant transparent margin (>12%) exists.
+    if side >= (width.max(height) * 88) / 100 {
+        return Some((width, height, rgba.to_vec()));
+    }
+
+    let pad = ((side as f32) * 0.04).round().max(1.0) as u32;
+    let out_side = side + pad * 2;
+    let mut out_rgba = vec![0u8; (out_side as usize) * (out_side as usize) * 4];
+    let dst_x0 = pad + (side - bw) / 2;
+    let dst_y0 = pad + (side - bh) / 2;
+
+    for sy in 0..bh {
+        for sx in 0..bw {
+            let src_idx = (((min_y + sy) * width + (min_x + sx)) * 4) as usize;
+            let dst_idx = (((dst_y0 + sy) * out_side + (dst_x0 + sx)) * 4) as usize;
+            out_rgba[dst_idx..dst_idx + 4].copy_from_slice(&rgba[src_idx..src_idx + 4]);
+        }
+    }
+
+    Some((out_side, out_side, out_rgba))
+}
+
 pub fn encode_rgba_to_png_bytes(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
         return None;
@@ -208,8 +276,22 @@ pub fn encode_rgba_to_png_bytes(width: u32, height: u32, rgba: &[u8]) -> Option<
 }
 
 pub fn encode_rgba_to_png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
-    let png_bytes = encode_rgba_to_png_bytes(width, height, rgba)?;
+    let (tw, th, trimmed) = trim_transparent_padding_rgba(width, height, rgba)
+        .unwrap_or_else(|| (width, height, rgba.to_vec()));
+    let png_bytes = encode_rgba_to_png_bytes(tw, th, &trimmed)?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+    Some(format!("data:image/png;base64,{b64}"))
+}
+
+fn normalize_png_to_data_url(png_bytes: &[u8]) -> Option<String> {
+    if let Some((w, h, rgba)) = decode_png_rgba(png_bytes)
+        && let Some((tw, th, trimmed)) = trim_transparent_padding_rgba(w, h, &rgba)
+        && let Some(normalized_bytes) = encode_rgba_to_png_bytes(tw, th, &trimmed)
+    {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&normalized_bytes);
+        return Some(format!("data:image/png;base64,{b64}"));
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
     Some(format!("data:image/png;base64,{b64}"))
 }
 
@@ -344,6 +426,9 @@ fn resolve_from_display_info(
     let mime = detect_image_mime(content_type, &buffer);
     if !validate_image_bytes(mime, &buffer) {
         return None;
+    }
+    if mime == "image/png" {
+        return normalize_png_to_data_url(&buffer);
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(&buffer);
     Some(format!("data:{mime};base64,{b64}"))
@@ -660,9 +745,8 @@ pub fn resolve_web_favicon(origin_host: &str, privacy_mode: bool) -> Option<Stri
     if let Some(disk_path) = web_icon_cache_path(&host)
         && let Ok(bytes) = std::fs::read(&disk_path)
         && validate_image_bytes("image/png", &bytes)
+        && let Some(data_url) = normalize_png_to_data_url(&bytes)
     {
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let data_url = format!("data:image/png;base64,{b64}");
         let mut guard = WEB_ICON_CACHE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -723,13 +807,13 @@ pub fn resolve_web_favicon(origin_host: &str, privacy_mode: bool) -> Option<Stri
                     }
                     let _ = std::fs::write(&disk_path, &png_bytes);
                 }
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-                let data_url = format!("data:image/png;base64,{b64}");
-                let mut guard = WEB_ICON_CACHE
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let cache = guard.get_or_insert_with(HashMap::new);
-                cache.insert(host_clone, data_url);
+                if let Some(data_url) = normalize_png_to_data_url(&png_bytes) {
+                    let mut guard = WEB_ICON_CACHE
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let cache = guard.get_or_insert_with(HashMap::new);
+                    cache.insert(host_clone, data_url);
+                }
             } else {
                 record_negative_cache(&WEB_MISS_CACHE, &host_clone);
             }
@@ -1010,5 +1094,22 @@ mod tests {
             resolve_icon_url("https://claude.ai", "/apple.png").as_deref(),
             Some("https://claude.ai/apple.png")
         );
+    }
+
+    #[test]
+    fn trims_transparent_padding_to_normalize_icon_scale() {
+        let mut rgba = vec![0u8; 64 * 64 * 4];
+        for y in 22..42 {
+            for x in 22..42 {
+                let idx = (y * 64 + x) * 4;
+                rgba[idx] = 0;
+                rgba[idx + 1] = 120;
+                rgba[idx + 2] = 212;
+                rgba[idx + 3] = 255;
+            }
+        }
+        let (tw, th, trimmed) = trim_transparent_padding_rgba(64, 64, &rgba).expect("trimmed");
+        assert!(tw <= 24 && th <= 24, "expected tight crop, got {tw}x{th}");
+        assert_eq!(trimmed.len(), (tw as usize) * (th as usize) * 4);
     }
 }

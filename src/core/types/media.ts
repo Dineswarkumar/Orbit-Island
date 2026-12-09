@@ -16,6 +16,8 @@ export interface MediaControls {
   can_skip_next: boolean;
   can_skip_previous: boolean;
   can_seek: boolean;
+  can_shuffle?: boolean;
+  is_shuffle_active?: boolean;
 }
 
 export interface MediaSourceInfo {

@@ -1,4 +1,4 @@
-import React, { useId, useMemo } from "react";
+import React, { useEffect, useId, useMemo, useRef } from "react";
 
 export type GlassMode = "glass" | "frosted" | "smoked";
 export type GlassTone = "dark" | "light";
@@ -7,11 +7,8 @@ export type GlassTone = "dark" | "light";
 export const CAPTURE_WINDOW_WIDTH = 860;
 export const CAPTURE_WINDOW_HEIGHT = 190;
 
-// The SVG filter region is deliberately larger than any island state so the shell can
-// animate between sizes without the refraction layer ever clipping it.
-const REGION_PAD = 40;
-const REGION_W = CAPTURE_WINDOW_WIDTH + REGION_PAD * 2;
-const REGION_H = Math.max(380, CAPTURE_WINDOW_HEIGHT + REGION_PAD * 2);
+// Dynamic SVG filter padding around the shell size (avoids oversized 940x380 GPU filter surfaces in compact mode).
+const REGION_PAD = 24;
 
 // Width of the rim band (px) where the lens bends the backdrop.
 const LENS_EDGE = 15;
@@ -26,12 +23,12 @@ interface LensProfile {
 }
 
 const LENS: Record<GlassMode, LensProfile> = {
-  // Normal: crisp, clear optical glass with real-time rim refraction.
-  glass: { scale: 7, blur: 0.6, saturate: 1.08, brightness: 1.02 },
+  // Optical liquid glass profile tuned for crisp edge refraction (~0.69), ultra-low blur (~0.25), zero center distortion.
+  glass: { scale: 11, blur: 0.75, saturate: 1.12, brightness: 1.02 },
   // Blurred: strong privacy frost that visibly softens the desktop behind the island.
-  frosted: { scale: 3, blur: 12, saturate: 1.18, brightness: 1.03 },
+  frosted: { scale: 4, blur: 10, saturate: 1.16, brightness: 1.03 },
   // Realistic / Tint: moderate softness with rich theme-colored crystal tint.
-  smoked: { scale: 5, blur: 4, saturate: 1.32, brightness: 1.01 },
+  smoked: { scale: 7, blur: 3.5, saturate: 1.28, brightness: 1.01 },
 };
 
 const profile = (t: number) => Math.pow(1 - t, 2.2);
@@ -70,14 +67,19 @@ const buildChannelStops = (
     .join("");
 };
 
-const buildLensMap = (shellLen: number, axis: "x" | "y"): string => {
-  const regionLen = axis === "x" ? REGION_W : REGION_H;
+const buildLensMap = (
+  shellLen: number,
+  axis: "x" | "y",
+  regionW: number,
+  regionH: number,
+): string => {
+  const regionLen = axis === "x" ? regionW : regionH;
   const stops = buildChannelStops(regionLen, shellLen, axis === "x" ? "r" : "g");
   const [x2, y2] = axis === "x" ? ["1", "0"] : ["0", "1"];
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${REGION_W}" height="${REGION_H}" viewBox="0 0 ${REGION_W} ${REGION_H}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${regionW}" height="${regionH}" viewBox="0 0 ${regionW} ${regionH}">` +
     `<defs><linearGradient id="g" x1="0" y1="0" x2="${x2}" y2="${y2}">${stops}</linearGradient></defs>` +
-    `<rect width="${REGION_W}" height="${REGION_H}" fill="url(#g)"/></svg>`;
+    `<rect width="${regionW}" height="${regionH}" fill="url(#g)"/></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 };
 
@@ -97,6 +99,8 @@ interface GlassLayersProps {
    * blur what is behind it natively - no capture needed.
    */
   nativeBackdrop?: boolean;
+  /** Toggle visibility smoothly without unmounting the SVG filter stack. */
+  visible?: boolean;
 }
 
 /**
@@ -115,24 +119,70 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
   offsetX,
   offsetY,
   nativeBackdrop = false,
+  visible = true,
 }) => {
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, "_");
   const filterId = `orbit-lens-${rawId}`;
   const lens = LENS[mode];
 
+  // Quantize into 16px buckets so smooth expand/collapse animations never churn <feImage> SVG data URLs per frame.
+  const qWidth = Math.max(48, Math.round(width / 16) * 16);
+  const qHeight = Math.max(32, Math.round(height / 16) * 16);
+  const regionW = qWidth + REGION_PAD * 2;
+  const regionH = qHeight + REGION_PAD * 2;
+
   const mapX = useMemo(
-    () => buildLensMap(Math.round(width), "x"),
-    [width]
+    () => buildLensMap(qWidth, "x", regionW, regionH),
+    [qWidth, regionW, regionH]
   );
   const mapY = useMemo(
-    () => buildLensMap(Math.round(height), "y"),
-    [height]
+    () => buildLensMap(qHeight, "y", regionW, regionH),
+    [qHeight, regionW, regionH]
   );
 
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hasLiveBackdrop = !nativeBackdrop && !!backdropUrl;
 
+  useEffect(() => {
+    if (!hasLiveBackdrop || !backdropUrl) return;
+    let active = true;
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      if (!active) return;
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (canvas && ctx) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      }
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+    };
+    img.onerror = () => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+    };
+    img.src = backdropUrl;
+    return () => {
+      active = false;
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+    };
+  }, [backdropUrl, hasLiveBackdrop]);
+
   return (
-    <>
+    <div
+      className="pointer-events-none absolute inset-0 rounded-[inherit]"
+      aria-hidden="true"
+      style={{
+        opacity: visible ? 1 : 0,
+        transition: "opacity 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
+    >
       {hasLiveBackdrop && (
         <>
           <svg
@@ -145,16 +195,16 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
               filterUnits="userSpaceOnUse"
               x={-REGION_PAD}
               y={-REGION_PAD}
-              width={REGION_W}
-              height={REGION_H}
+              width={regionW}
+              height={regionH}
               colorInterpolationFilters="sRGB"
             >
               <feImage
                 href={mapX}
                 x={-REGION_PAD}
                 y={-REGION_PAD}
-                width={REGION_W}
-                height={REGION_H}
+                width={regionW}
+                height={regionH}
                 preserveAspectRatio="none"
                 result="lensX"
               />
@@ -162,8 +212,8 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
                 href={mapY}
                 x={-REGION_PAD}
                 y={-REGION_PAD}
-                width={REGION_W}
-                height={REGION_H}
+                width={regionW}
+                height={regionH}
                 preserveAspectRatio="none"
                 result="lensY"
               />
@@ -194,31 +244,17 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
               filter: `url(#${filterId}) blur(${lens.blur}px) saturate(${lens.saturate}) brightness(${lens.brightness})`,
             }}
           >
-            {/* Oversized under-layer so blur/refraction near the window edge never samples transparency */}
-            <img
-              src={backdropUrl as string}
-              alt=""
-              draggable={false}
-              style={{
-                position: "absolute",
-                left: -offsetX - 70,
-                top: -offsetY - 50,
-                width: CAPTURE_WINDOW_WIDTH + 140,
-                height: Math.max(CAPTURE_WINDOW_HEIGHT + 220, height + 100),
-                maxWidth: "none",
-              }}
-            />
-            {/* 1:1 pixel-aligned capture */}
-            <img
-              src={backdropUrl as string}
-              alt=""
-              draggable={false}
+            {/* Single reusable GPU canvas texture updated in-place instead of retaining decoded base64 <img> bitmaps */}
+            <canvas
+              ref={canvasRef}
+              width={516}
+              height={113}
               style={{
                 position: "absolute",
                 left: -offsetX,
                 top: -offsetY,
                 width: CAPTURE_WINDOW_WIDTH,
-                height: CAPTURE_WINDOW_HEIGHT,
+                height: Math.max(CAPTURE_WINDOW_HEIGHT, height + offsetY + 12),
                 maxWidth: "none",
               }}
             />
@@ -240,7 +276,7 @@ export const GlassLayers: React.FC<GlassLayersProps> = React.memo(({
       <div className="orbit-glass-scrim" aria-hidden="true" data-tone={tone} />
       <div className="orbit-glass-sheen" aria-hidden="true" />
       <div className="orbit-glass-rim" aria-hidden="true" />
-    </>
+    </div>
   );
 });
 

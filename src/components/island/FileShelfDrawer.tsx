@@ -69,6 +69,9 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
   const [keepSnippet, setKeepSnippet] = useState(true);
   const dragOutStartRef = useRef<{ x: number; y: number; path: string } | null>(null);
   const shelfContainerRef = useRef<HTMLDivElement | null>(null);
+  const shelfHeaderRef = useRef<HTMLDivElement | null>(null);
+  const shelfListRef = useRef<HTMLDivElement | null>(null);
+  const shelfFooterRef = useRef<HTMLDivElement | null>(null);
   const lastReportedShelfHeightRef = useRef<number | null>(null);
 
   React.useEffect(() => {
@@ -195,6 +198,23 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
     }
   };
 
+  const handleRemove = async (id: string) => {
+    if (processingRef.current) return;
+    processingRef.current = true;
+    setActionError(null);
+    try {
+      await ipc.removeShelfItem(id);
+      onRefresh();
+    } catch (err) {
+      setActionError(String(err));
+      setTimeout(() => setActionError(null), 3500);
+    } finally {
+      setTimeout(() => {
+        processingRef.current = false;
+      }, 350);
+    }
+  };
+
   const handleClear = async () => {
     if (processingRef.current) return;
     processingRef.current = true;
@@ -239,11 +259,14 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
   useLayoutEffect(() => {
     if (!onMeasuredHeight) return;
     const measure = () => {
-      const el = shelfContainerRef.current;
-      if (!el) return;
-      // Add 24px for outer container vertical padding; default >= 248px fits 3 items comfortably
-      const rawH = Math.ceil(el.scrollHeight + 24);
-      const clampedH = Math.max(256, Math.min(324, rawH));
+      const listEl = shelfListRef.current;
+      if (!listEl) return;
+      const headerH = shelfHeaderRef.current?.offsetHeight ?? 34;
+      const footerH = shelfFooterRef.current?.offsetHeight ?? 36;
+      const listH = Math.min(200, Math.ceil(listEl.scrollHeight));
+      const editorH = showSnippetEditor ? 98 : 0;
+      const rawH = Math.ceil(headerH + listH + footerH + editorH + 42);
+      const clampedH = Math.max(162, Math.min(324, rawH));
       if (
         lastReportedShelfHeightRef.current === null ||
         Math.abs(lastReportedShelfHeightRef.current - clampedH) >= 2
@@ -253,36 +276,36 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
       }
     };
     measure();
-    const el = shelfContainerRef.current;
-    if (!el) return;
     const ro = new ResizeObserver(() => measure());
-    ro.observe(el);
+    if (shelfListRef.current) ro.observe(shelfListRef.current);
+    if (shelfHeaderRef.current) ro.observe(shelfHeaderRef.current);
+    if (shelfFooterRef.current) ro.observe(shelfFooterRef.current);
     return () => {
       ro.disconnect();
       lastReportedShelfHeightRef.current = null;
       onMeasuredHeight(null);
     };
-  }, [onMeasuredHeight, visibleCount, showSnippetEditor, activeTab]);
+  }, [onMeasuredHeight, visibleCount, showSnippetEditor, activeTab, actionError]);
 
   const tabs: { id: ShelfTab; label: string; icon: React.ReactNode }[] = [
-    { id: "all", label: "All", icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-    { id: "files", label: "Files", icon: <Folder className="w-3.5 h-3.5" /> },
-    { id: "links", label: "Links", icon: <Link2 className="w-3.5 h-3.5" /> },
-    { id: "text", label: "Text", icon: <FileText className="w-3.5 h-3.5" /> },
+    { id: "all", label: "All", icon: <LayoutGrid className="w-3 h-3" /> },
+    { id: "files", label: "Files", icon: <Folder className="w-3 h-3" /> },
+    { id: "links", label: "Links", icon: <Link2 className="w-3 h-3" /> },
+    { id: "text", label: "Text", icon: <FileText className="w-3 h-3" /> },
   ];
 
   return (
     <div
       ref={shelfContainerRef}
       onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col justify-between min-h-full w-full select-none relative px-1 py-1 gap-2"
+      className="flex h-full min-h-0 flex-col w-full select-none relative px-1 py-0.5 gap-2"
       onClick={() => {
         if (showAddMenu) setShowAddMenu(false);
       }}
     >
       {/* Shelf header: [← Back] | [All/Files/Links/Text pills] | [+] */}
-      <div className="flex items-center justify-between gap-2 w-full shrink-0">
-        <div className="flex items-center space-x-2 min-w-0 flex-1">
+      <div ref={shelfHeaderRef} className="flex items-center justify-between gap-1.5 w-full shrink-0">
+        <div className="flex items-center space-x-1.5 min-w-0 flex-1">
           <button
             type="button"
             disabled={isProcessing}
@@ -290,7 +313,7 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
               e.stopPropagation();
               onBack();
             }}
-            className="px-3 py-1.5 rounded-xl text-[11.5px] font-semibold orbit-pill-badge-3d backdrop-blur-md hover:!bg-sky-500/25 hover:!border-sky-400/60 hover:!text-white transition-all cursor-pointer flex items-center space-x-1 shrink-0"
+            className="px-2.5 py-1 rounded-xl text-[11px] font-semibold orbit-pill-badge-3d backdrop-blur-md hover:!bg-sky-500/25 hover:!border-sky-400/60 hover:!text-white transition-all cursor-pointer flex items-center space-x-1 shrink-0"
             style={{ color: "var(--island-text)" }}
             aria-label="Back to Home"
           >
@@ -301,7 +324,7 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
           <div className="w-px h-4 bg-white/15 shrink-0" />
 
           <div
-            className="flex items-center space-x-1 overflow-x-auto no-scrollbar min-w-0 py-0.5"
+            className="flex items-center space-x-1 overflow-x-auto no-scrollbar min-w-0"
             role="tablist"
             aria-label="Filter shelf items"
           >
@@ -317,7 +340,7 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
                     e.stopPropagation();
                     setActiveTab(tab.id);
                   }}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center space-x-1.5 shrink-0 transition-all cursor-pointer border ${
+                  className={`px-2 py-1 rounded-xl text-[10.5px] font-bold flex items-center space-x-1 shrink-0 transition-all cursor-pointer border ${
                     isActive
                       ? "hover:brightness-110"
                       : "orbit-pill-badge-3d opacity-85 hover:opacity-100 hover:!bg-white/15"
@@ -474,9 +497,10 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
       )}
 
       {/* Spacious Scrollable Items Area (shows at least 3 files comfortably at a time) */}
-      <div className="flex-1 overflow-y-auto space-y-2 pr-0.5 min-h-[158px] max-h-[214px]">
+      <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+        <div ref={shelfListRef} className="flex flex-col gap-2 w-full">
         {isEmpty ? (
-          <div className="rounded-xl orbit-card-3d flex flex-col items-center justify-center min-h-[146px] text-center py-5 px-4">
+          <div className="rounded-xl orbit-card-3d flex flex-col items-center justify-center min-h-[78px] text-center py-3 px-4">
             <span
               className="text-[13px] font-bold"
               style={{ color: "var(--island-text)" }}
@@ -681,16 +705,29 @@ export const FileShelfDrawer: React.FC<FileShelfDrawerProps> = ({
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemove(item.id);
+                      }}
+                      className="p-1.5 rounded-lg text-white/70 hover:text-rose-100 hover:bg-rose-500/35 transition-all cursor-pointer"
+                      title="Remove from Shelf (never deletes original file)"
+                      aria-label={`Remove ${item.displayName} from Shelf`}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               );
             })}
           </>
         )}
+        </div>
       </div>
 
       {/* Bottom Footer Row (matching Notifications page) */}
-      <div className="flex items-center justify-between pt-2 border-t border-white/15 text-[11.5px] shrink-0">
+      <div ref={shelfFooterRef} className="flex items-center justify-between pt-1.5 border-t border-white/15 text-[11px] shrink-0">
         <span className="font-semibold truncate" style={{ color: "var(--island-muted)" }}>
           {visibleCount} {visibleCount === 1 ? "item" : "items"} ·{" "}
           {config.shelfStorageMode === "copy" ? "Copied" : "Path only"}

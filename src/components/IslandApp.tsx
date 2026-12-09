@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef, useMemo } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, setCompactWidthHint } from "../core/ipc/client";
+import { ipc, LanShareSession, setCompactWidthHint } from "../core/ipc/client";
 import { useConfigStore } from "../core/stores/useConfigStore";
 import { AppConfig, normalizeGlassPreset } from "../core/types/config";
 import { getThemeMeta } from "../core/theme";
@@ -27,8 +27,12 @@ import { resolveCompactRightSlot } from "../core/utils/compactSlot";
 
 const formatSeconds = (totalSecs: number) => {
   if (isNaN(totalSecs) || totalSecs < 0) return "0:00";
-  const mins = Math.floor(totalSecs / 60);
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
   const secs = Math.floor(totalSecs % 60);
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
   return `${mins}:${String(secs).padStart(2, "0")}`;
 };
 
@@ -163,6 +167,9 @@ export const IslandApp: React.FC = () => {
   const [dropError, setDropError] = useState(false);
   const [dropBusy, setDropBusy] = useState(false);
   const [webDropSummary, setWebDropSummary] = useState<string | null>(null);
+  const [lanShareSession, setLanShareSession] = useState<LanShareSession | null>(null);
+  const lanShareSessionRef = useRef<LanShareSession | null>(null);
+  lanShareSessionRef.current = lanShareSession;
   const dropTargetRef = useRef<FileDropAction>("shelf");
   const dropTrayOpenRef = useRef(false);
   const dropCountRef = useRef(0);
@@ -180,6 +187,7 @@ export const IslandApp: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [liveBackdropUrl, setLiveBackdropUrl] = useState<string | null>(null);
+  const lastBackdropHashRef = useRef<string | null>(null);
   const [glassTone, setGlassTone] = useState<GlassTone>("dark");
 
   // Notification and Privacy state
@@ -212,6 +220,7 @@ export const IslandApp: React.FC = () => {
   const [mediaSession, setMediaSession] = useState<MediaSessionSnapshot | null>(
     null
   );
+  const mediaClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [audioSpectrum, setAudioSpectrum] = useState<AudioSpectrumState | null>(
     null
   );
@@ -968,6 +977,8 @@ export const IslandApp: React.FC = () => {
       setDropTarget("shelf");
       setDropMessage(null);
       setDropError(false);
+      setLanShareSession(null);
+      ipc.stopLanShare().catch(() => {});
       dropTrayOpenRef.current = true;
       setDropTrayOpen(true);
       setShowFileShelf(false);
@@ -984,6 +995,8 @@ export const IslandApp: React.FC = () => {
         dropTrayOpenRef.current = false;
         setDropTrayOpen(false);
         setWebDropSummary(null);
+        setLanShareSession(null);
+        ipc.stopLanShare().catch(() => {});
         pointerInsideRef.current = false;
         nativeStateRef.current = "compact";
         ipc.setIslandState("compact").catch(() => {});
@@ -999,6 +1012,8 @@ export const IslandApp: React.FC = () => {
       dropTrayOpenRef.current = false;
       setDropTrayOpen(false);
       setWebDropSummary(null);
+      setLanShareSession(null);
+      ipc.stopLanShare().catch(() => {});
       pointerInsideRef.current = true;
       nativeStateRef.current = "expanded";
       ipc.setIslandState("expanded").catch((error) => console.error("Could not show Shelf after drop:", error));
@@ -1031,10 +1046,15 @@ export const IslandApp: React.FC = () => {
       const scrollArea = dropScrollRef.current;
       if (scrollArea) {
         const bounds = scrollArea.getBoundingClientRect();
-        if (cssX > bounds.left - 36 && cssX < bounds.right + 36 && cssY > bounds.top - 8 && cssY < bounds.bottom + 8) {
-          const edge = Math.min(48, bounds.width * 0.16);
-          if (cssX < bounds.left + edge) scrollArea.scrollLeft = Math.max(0, scrollArea.scrollLeft - 14);
-          else if (cssX > bounds.right - edge) scrollArea.scrollLeft += 14;
+        if (cssX > bounds.left - 36 && cssX < bounds.right + 36 && cssY > bounds.top - 12 && cssY < bounds.bottom + 12) {
+          const edge = Math.min(56, bounds.width * 0.18);
+          if (cssX < bounds.left + edge) {
+            const ratio = Math.max(0, Math.min(1, (bounds.left + edge - cssX) / edge));
+            scrollArea.scrollLeft = Math.max(0, scrollArea.scrollLeft - Math.round(3 + ratio * 10));
+          } else if (cssX > bounds.right - edge) {
+            const ratio = Math.max(0, Math.min(1, (cssX - (bounds.right - edge)) / edge));
+            scrollArea.scrollLeft += Math.round(3 + ratio * 10);
+          }
         }
       }
     };
@@ -1075,20 +1095,25 @@ export const IslandApp: React.FC = () => {
           const scrollArea = dropScrollRef.current;
           if (scrollArea) {
             const bounds = scrollArea.getBoundingClientRect();
-            if (x > bounds.left - 36 && x < bounds.right + 36 && y > bounds.top - 8 && y < bounds.bottom + 8) {
-              const edge = Math.min(48, bounds.width * 0.16);
-              if (x < bounds.left + edge) scrollArea.scrollLeft = Math.max(0, scrollArea.scrollLeft - 14);
-              else if (x > bounds.right - edge) scrollArea.scrollLeft += 14;
+            if (x > bounds.left - 36 && x < bounds.right + 36 && y > bounds.top - 12 && y < bounds.bottom + 12) {
+              const edge = Math.min(56, bounds.width * 0.18);
+              if (x < bounds.left + edge) {
+                const ratio = Math.max(0, Math.min(1, (bounds.left + edge - x) / edge));
+                scrollArea.scrollLeft = Math.max(0, scrollArea.scrollLeft - Math.round(3 + ratio * 10));
+              } else if (x > bounds.right - edge) {
+                const ratio = Math.max(0, Math.min(1, (x - (bounds.right - edge)) / edge));
+                scrollArea.scrollLeft += Math.round(3 + ratio * 10);
+              }
             }
           }
         });
       }
     );
     const unlistenLeave = listen("tauri://drag-leave", () => {
-      if (!active || !dropTrayOpenRef.current) return;
+      if (!active || !dropTrayOpenRef.current || lanShareSessionRef.current) return;
       if (closeTimer) clearTimeout(closeTimer);
       closeTimer = setTimeout(() => {
-        if (!dropBusyRef.current) {
+        if (!dropBusyRef.current && !lanShareSessionRef.current) {
           dropTrayOpenRef.current = false;
           setDropTrayOpen(false);
           pointerInsideRef.current = false;
@@ -1137,6 +1162,14 @@ export const IslandApp: React.FC = () => {
           closeTrayDelayed(1300);
           return;
         }
+        if (action === "lan_share") {
+          const session = await ipc.startLanShare(paths);
+          if (!active) return;
+          setLanShareSession(session);
+          setDropMessage("Ready to scan · Keep Wi-Fi connected");
+          setDropError(false);
+          return;
+        }
         if (action === "onedrive") {
           const msg = await ipc.sendFilesToOneDrive(paths);
           if (!active) return;
@@ -1166,9 +1199,7 @@ export const IslandApp: React.FC = () => {
         const pinnedDestination = action.startsWith("website:")
           ? pinnedDestinations.find((destination) => `website:${destination.id}` === action)
           : undefined;
-        const backendAction = pinnedDestination
-          ? "shelf"
-          : (action as Exclude<FileDropAction, `website:${string}` | "share" | "copy" | "onedrive">);
+        const backendAction = "shelf" as const;
         const results = await ipc.handleFileDrop(paths, backendAction);
         let destinationMessage: string | null = null;
         let destinationError = false;
@@ -1319,6 +1350,14 @@ export const IslandApp: React.FC = () => {
             const current = await ipc.getShelfItems();
             if (active) setShelfItems(current);
             closeTrayDelayed(1400);
+          } else if (action === "lan_share") {
+            const session = await ipc.startLanShare([item.filePath]);
+            if (!active) return;
+            setLanShareSession(session);
+            setDropMessage("Ready to scan · Keep Wi-Fi connected");
+            setDropError(false);
+            const current = await ipc.getShelfItems();
+            if (active) setShelfItems(current);
           } else if (action === "onedrive") {
             const msg = await ipc.sendFilesToOneDrive([item.filePath]);
             setDropMessage(msg);
@@ -2161,7 +2200,31 @@ export const IslandApp: React.FC = () => {
       "media-state-changed",
       (event) => {
         const session = event.payload;
-        setMediaSession(session);
+        const isIncomingActive = Boolean(
+          session &&
+            (session.playback_status === "playing" ||
+              (session.playback_status === "paused" &&
+                session.track.title.trim().length > 0))
+        );
+
+        if (isIncomingActive && session) {
+          if (mediaClearTimerRef.current) {
+            clearTimeout(mediaClearTimerRef.current);
+            mediaClearTimerRef.current = null;
+          }
+          setMediaSession(session);
+        } else {
+          // GSMTC often emits a brief null/stopped gap between tracks or media apps.
+          // Hold the previous session for 450ms so the compact capsule doesn't flicker blank.
+          if (mediaClearTimerRef.current) {
+            clearTimeout(mediaClearTimerRef.current);
+          }
+          mediaClearTimerRef.current = setTimeout(() => {
+            mediaClearTimerRef.current = null;
+            setMediaSession(session);
+          }, 450);
+          return;
+        }
 
         if (session) {
           lastServerPosRef.current = session.timeline?.position_secs ?? 0;
@@ -2301,6 +2364,7 @@ export const IslandApp: React.FC = () => {
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       if (autoExpandTimerRef.current) clearTimeout(autoExpandTimerRef.current);
       if (seekTimeoutRef.current) clearTimeout(seekTimeoutRef.current);
+      if (mediaClearTimerRef.current) clearTimeout(mediaClearTimerRef.current);
       if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
       notificationDeadlineMsRef.current = null;
       notificationRemainingMsRef.current = 0;
@@ -3352,6 +3416,7 @@ export const IslandApp: React.FC = () => {
   // Live Optical Desktop Backdrop (fetches screen capture from Rust backend)
   useEffect(() => {
     if (effectiveTransparencyMode === "solid" || isReducedEffects || isMediaBackdropActive) {
+      lastBackdropHashRef.current = null;
       setLiveBackdropUrl(null);
       return;
     }
@@ -3359,11 +3424,11 @@ export const IslandApp: React.FC = () => {
     let isMounted = true;
     const isActiveShell = isExpanded || Boolean(transientNotif) || dropTrayOpen;
 
-    const intervalTime = isActiveShell ? 1000 : 2000;
+    const intervalTime = isActiveShell ? 900 : 2200;
     let timer: number | null = null;
     const scheduleNextCapture = () => {
       if (!isMounted) return;
-      const delay = document.hidden ? 2500 : intervalTime;
+      const delay = document.hidden ? 3000 : intervalTime;
       timer = window.setTimeout(() => void fetchBackdrop(), delay);
     };
     const fetchBackdrop = async () => {
@@ -3373,8 +3438,12 @@ export const IslandApp: React.FC = () => {
         return;
       }
       try {
-        const res = await invoke<{ dataUrl: string; avgLuminance: number } | null>("get_live_backdrop");
+        const res = await invoke<{ dataUrl: string; avgLuminance: number; hash: string } | null>(
+          "get_live_backdrop",
+          { lastHash: lastBackdropHashRef.current }
+        );
         if (isMounted && res?.dataUrl) {
+          lastBackdropHashRef.current = res.hash;
           setLiveBackdropUrl((prev) => (prev !== res.dataUrl ? res.dataUrl : prev));
           setGlassTone((prev) => nextGlassTone(prev, res.avgLuminance));
         }
@@ -3536,7 +3605,9 @@ export const IslandApp: React.FC = () => {
     isExpanded && activeSection === 0 && showFileShelf;
 
   const currentShellHeight = dropTrayOpen
-    ? 156
+    ? lanShareSession
+      ? 172
+      : 164
     : isExpanded
     ? isExpandedShelfOpen
       ? measuredShelfHeight ?? 256
@@ -3703,8 +3774,8 @@ export const IslandApp: React.FC = () => {
             : dropTrayOpen
             ? "width 135ms ease-out, height 135ms ease-out, border-radius 140ms ease, border-color 120ms ease, background-color 120ms ease"
             : isExpanded
-            ? "width 330ms cubic-bezier(0.22, 1.26, 0.36, 1), height 360ms cubic-bezier(0.18, 1.16, 0.32, 1) 20ms, border-radius 300ms ease, border-color 260ms ease, background-color 260ms ease, transform 140ms ease-out, opacity 220ms ease-out"
-            : "height 280ms cubic-bezier(0.22, 1.15, 0.36, 1), width 300ms cubic-bezier(0.22, 1.15, 0.36, 1), border-radius 260ms ease, border-color 240ms ease, background-color 240ms ease, box-shadow 300ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out",
+            ? "width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 280ms ease, border-color 240ms ease, background-color 240ms ease, transform 160ms ease-out, opacity 220ms ease-out"
+            : "height 260ms cubic-bezier(0.22, 1, 0.36, 1), width 280ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 240ms ease, border-color 220ms ease, background-color 220ms ease, box-shadow 260ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out",
         }}
         className={`orbit-shell-3d transparency-${effectiveTransparencyMode} ${
           isReducedEffects ? "orbit-reduced-effects" : ""
@@ -3715,7 +3786,7 @@ export const IslandApp: React.FC = () => {
         }`}
       >
         {/* Liquid glass: live refracted desktop + tone-aware scrim, sheen and specular rim */}
-        {(dropTrayOpen ? isGlassMode : isGlassMode && (!isMediaActive || config.mediaBackgroundMode === "cover")) && (
+        {isGlassMode && (
           <GlassLayers
             mode={effectiveTransparencyMode as "glass" | "frosted" | "smoked"}
             tone={activeGlassTone}
@@ -3724,6 +3795,7 @@ export const IslandApp: React.FC = () => {
             backdropUrl={liveBackdropUrl}
             offsetX={currentXOffset}
             offsetY={currentYOffset}
+            visible={dropTrayOpen || !isMediaActive || config.mediaBackgroundMode === "cover"}
           />
         )}
 
@@ -3794,6 +3866,7 @@ export const IslandApp: React.FC = () => {
           onMeasuredCompactWidth={setMeasuredCompactWidth}
           audioSpectrum={audioSpectrum}
           onOpenHome={handleOpenHome}
+          isLightGlass={activeGlassTone === "light" || resolvedThemeId === "light"}
         />
         )}
 
@@ -3971,6 +4044,7 @@ export const IslandApp: React.FC = () => {
                       setShowTimerOverlay={setShowTimerOverlay}
                       homeSubView={homeSubView}
                       setHomeSubView={setHomeSubView}
+                      isLightGlass={activeGlassTone === "light" || resolvedThemeId === "light"}
                     />
                   )}
                   {section.id === "multitask" && (
@@ -4053,6 +4127,7 @@ export const IslandApp: React.FC = () => {
             selected={dropTarget}
             message={dropBusy ? "Working on your files…" : dropMessage}
             error={dropError}
+            lanShareSession={lanShareSession}
             scrollRef={dropScrollRef}
             onSelect={(action) => {
               dropTargetRef.current = action;
@@ -4062,6 +4137,8 @@ export const IslandApp: React.FC = () => {
               if (dropBusyRef.current) return;
               dropTrayOpenRef.current = false;
               setDropTrayOpen(false);
+              setLanShareSession(null);
+              ipc.stopLanShare().catch(() => {});
               pointerInsideRef.current = false;
               nativeStateRef.current = "compact";
               ipc.setIslandState("compact").catch(() => {});

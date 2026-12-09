@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, Clock, Copy, ExternalLink, Heart, Shuffle, X } from "lucide-react";
 import { AppConfig } from "../../core/types/config";
 import { ThemeMeta } from "../../core/theme";
 import { MediaSessionSnapshot, AudioSpectrumState } from "../../core/types/media";
@@ -11,9 +11,15 @@ import {
 } from "../../core/types/notifications";
 import { NotificationBrandIcon } from "./NotificationBrandIcon";
 import { FileShelfDrawer } from "./FileShelfDrawer";
+import { CustomClockTimerPicker } from "./CustomClockTimerPicker";
 import { ShelfItem } from "../../core/types/shelf";
 import { ReminderItem } from "../../core/types/reminders";
 import { ipc } from "../../core/ipc/client";
+import {
+  extractLinks,
+  extractOtpCode,
+  getAppHeadingColor,
+} from "../../core/utils/notificationFormatting";
 
 interface HomeSectionProps {
   config: AppConfig;
@@ -72,6 +78,7 @@ interface HomeSectionProps {
   setShowTimerOverlay?: (show: boolean) => void;
   homeSubView?: "auto" | "media" | "call" | "clock";
   setHomeSubView?: (view: "auto" | "media" | "call" | "clock") => void;
+  isLightGlass?: boolean;
 }
 
 export const HomeSection: React.FC<HomeSectionProps> = ({
@@ -131,13 +138,47 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
   setShowTimerOverlay: setShowTimerOverlayProp,
   homeSubView: homeSubViewProp,
   setHomeSubView: setHomeSubViewProp,
+  isLightGlass = false,
 }) => {
   const [localShowTimerOverlay, setLocalShowTimerOverlay] = React.useState(false);
   const [localHomeSubView, setLocalHomeSubView] = React.useState<"auto" | "media" | "call" | "clock">("auto");
   const [notifActivationStatus, setNotifActivationStatus] = React.useState<string | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<number | null>(null);
+  const [copiedOtpKey, setCopiedOtpKey] = useState<string | null>(null);
+  const [showCustomTimerPicker, setShowCustomTimerPicker] = useState(false);
   const [coverArtFailed, setCoverArtFailed] = useState(false);
+  const [favoriteTracks, setFavoriteTracks] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("orbit_favorite_tracks") || "[]");
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const currentTrackFavoriteKey = mediaSession
+    ? `${mediaSession.source_id.trim().toLowerCase()}::${(mediaSession.track.title || "").trim().toLowerCase()}::${(mediaSession.track.artist || "").trim().toLowerCase()}`
+    : "";
+  const isTrackFavorite = Boolean(currentTrackFavoriteKey && favoriteTracks.includes(currentTrackFavoriteKey));
+
+  const toggleTrackFavorite = () => {
+    if (!currentTrackFavoriteKey) return;
+    setFavoriteTracks((prev) => {
+      const next = prev.includes(currentTrackFavoriteKey)
+        ? prev.filter((k) => k !== currentTrackFavoriteKey)
+        : [currentTrackFavoriteKey, ...prev].slice(0, 200);
+      try {
+        localStorage.setItem("orbit_favorite_tracks", JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const notifInspectorRef = useRef<HTMLDivElement | null>(null);
+  const notifHeaderRef = useRef<HTMLDivElement | null>(null);
+  const notifListRef = useRef<HTMLDivElement | null>(null);
+  const notifFooterRef = useRef<HTMLDivElement | null>(null);
   const lastReportedExpHeightRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -155,11 +196,14 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     }
 
     const measure = () => {
-      const el = notifInspectorRef.current;
-      if (!el) return;
-      // Add 28px (+4px extra length) for outer container breathing room
-      const rawH = Math.ceil(el.scrollHeight + 28);
-      const clampedH = Math.max(200, Math.min(324, rawH));
+      const listEl = notifListRef.current;
+      if (!listEl) return;
+      const headerH = notifHeaderRef.current?.offsetHeight ?? 34;
+      const footerH = notifFooterRef.current?.offsetHeight ?? 36;
+      const listH = Math.min(196, Math.ceil(listEl.scrollHeight));
+      // 42px = outer container pt-2.5+pb-3.5 (24px) + inner py-0.5 (4px) + two gap-2 spacers (14px)
+      const rawH = Math.ceil(headerH + listH + footerH + 42);
+      const clampedH = Math.max(162, Math.min(324, rawH));
       if (
         lastReportedExpHeightRef.current === null ||
         Math.abs(lastReportedExpHeightRef.current - clampedH) >= 2
@@ -170,10 +214,10 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     };
 
     measure();
-    const el = notifInspectorRef.current;
-    if (!el) return;
     const ro = new ResizeObserver(() => measure());
-    ro.observe(el);
+    if (notifListRef.current) ro.observe(notifListRef.current);
+    if (notifHeaderRef.current) ro.observe(notifHeaderRef.current);
+    if (notifFooterRef.current) ro.observe(notifFooterRef.current);
     return () => ro.disconnect();
   }, [
     onMeasuredExpandedHeight,
@@ -218,6 +262,12 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     }
   }, [isCallOrPrivacyActive, homeSubView]);
 
+  React.useEffect(() => {
+    if (timerRemainingSecs > 0 && showCustomTimerPicker) {
+      setShowCustomTimerPicker(false);
+    }
+  }, [timerRemainingSecs, showCustomTimerPicker]);
+
   if (showFileShelf) {
     return (
       <FileShelfDrawer
@@ -225,6 +275,21 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
         onBack={() => setShowFileShelf?.(false)}
         onRefresh={() => onRefreshShelf?.()}
         onMeasuredHeight={onMeasuredShelfHeight}
+      />
+    );
+  }
+
+  if (showCustomTimerPicker) {
+    return (
+      <CustomClockTimerPicker
+        timerLabel={timerLabel}
+        onChangeTimerLabel={onChangeTimerLabel}
+        accentColor={activeThemeMeta.accent || activeThemeMeta.color || "#38bdf8"}
+        onStart={(totalSecs, chosenLabel) => {
+          setShowCustomTimerPicker(false);
+          onStartTimer?.(totalSecs, chosenLabel);
+        }}
+        onCancel={() => setShowCustomTimerPicker(false)}
       />
     );
   }
@@ -414,10 +479,10 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
       <div
         ref={notifInspectorRef}
         onWheel={(e) => e.stopPropagation()}
-        className="flex h-full min-h-0 flex-col select-none px-1 py-1 gap-2"
+        className="flex h-full min-h-0 flex-col select-none px-1 py-0.5 gap-2"
       >
         {/* Top Row: [← Back] | [App Pill Tabs...] */}
-        <div className="flex items-center justify-between gap-2 w-full shrink-0">
+        <div ref={notifHeaderRef} className="flex items-center justify-between gap-2 w-full shrink-0">
           <div className="flex items-center space-x-2 min-w-0 flex-1">
             <button
               type="button"
@@ -427,7 +492,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 setSelectedNotifId(null);
                 setShowHomeNotifications(false);
               }}
-              className="px-3 py-1.5 rounded-xl text-[11.5px] font-semibold orbit-pill-badge-3d backdrop-blur-md hover:!bg-sky-500/25 hover:!border-sky-400/60 hover:!text-white transition-all cursor-pointer flex items-center space-x-1 shrink-0"
+              className="px-2.5 py-1 rounded-xl text-[11px] font-semibold orbit-pill-badge-3d backdrop-blur-md hover:!bg-sky-500/25 hover:!border-sky-400/60 hover:!text-white transition-all cursor-pointer flex items-center space-x-1 shrink-0"
               style={{ color: "var(--island-text)" }}
               aria-label="Back to Home"
             >
@@ -448,7 +513,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                   e.currentTarget.scrollLeft += e.deltaY;
                 }
               }}
-              className="flex items-center space-x-1.5 overflow-x-auto no-scrollbar min-w-0 py-0.5"
+              className="flex items-center space-x-1.5 overflow-x-auto no-scrollbar min-w-0"
             >
               {appGroups.map((group) => {
                 const isSelectedApp = group.id === activeGroup.id;
@@ -498,11 +563,8 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
         </div>
 
         {/* Main Message Card(s) for the selected app */}
-        <div
-          className={`flex min-h-0 flex-1 flex-col gap-2 w-full overflow-y-auto pr-0.5 ${
-            singleMessage ? "" : "max-h-[208px]"
-          }`}
-        >
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+          <div ref={notifListRef} className="flex flex-col gap-2 w-full">
           {appMessages.map((msg) => {
             const isSelMsg = msg.id === activeMessage.id;
             const hideMessageDetails = config.notificationPrivacyScope === "everywhere";
@@ -510,6 +572,11 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               ? "New notification (Content hidden by Privacy Mode)"
               : msg.body || msg.title;
             const rawTitle = hideMessageDetails ? activeGroup.appName : msg.title || activeGroup.appName;
+            const headingColor = getAppHeadingColor(activeGroup, isLightGlass);
+            const detectedOtp = hideMessageDetails ? null : extractOtpCode(rawTitle, rawBody);
+            const detectedLinks = hideMessageDetails ? [] : extractLinks(rawBody).slice(0, 2);
+            const otpKey = `${msg.id}:${detectedOtp ?? ""}`;
+            const isOtpCopied = copiedOtpKey === otpKey;
             return (
               <div
                 key={msg.id}
@@ -534,7 +601,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                     className={`${
                       singleMessage ? "text-[14px]" : "text-[12.5px]"
                     } font-bold leading-snug truncate`}
-                    style={{ color: "var(--island-text)" }}
+                    style={{ color: headingColor }}
                   >
                     {rawTitle}
                   </h4>
@@ -572,13 +639,62 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 >
                   {hideMessageDetails ? rawBody : renderLinkifiedText(rawBody)}
                 </div>
+                {(detectedOtp || detectedLinks.length > 0) && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex flex-wrap items-center gap-1.5 mt-2"
+                  >
+                    {detectedOtp && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigator.clipboard
+                            ?.writeText(detectedOtp)
+                            .then(() => {
+                              setCopiedOtpKey(otpKey);
+                              window.setTimeout(() => {
+                                setCopiedOtpKey((prev) => (prev === otpKey ? null : prev));
+                              }, 1800);
+                            })
+                            .catch(() => {});
+                        }}
+                        className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold flex items-center space-x-1 border backdrop-blur-md transition-all cursor-pointer bg-emerald-500/20 border-emerald-400/55 text-emerald-200 hover:!bg-emerald-500/40 hover:!text-white"
+                        title={`Copy OTP ${detectedOtp}`}
+                      >
+                        {isOtpCopied ? (
+                          <Check className="w-3 h-3" strokeWidth={2.4} />
+                        ) : (
+                          <Copy className="w-3 h-3" strokeWidth={2.2} />
+                        )}
+                        <span>{isOtpCopied ? `Copied ${detectedOtp}` : `Copy OTP • ${detectedOtp}`}</span>
+                      </button>
+                    )}
+                    {detectedLinks.map((link) => (
+                      <button
+                        key={link.url}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          ipc.openExternalUrl(link.url).catch(() => {});
+                        }}
+                        className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold flex items-center space-x-1 border backdrop-blur-md transition-all cursor-pointer bg-sky-500/20 border-sky-400/50 text-sky-200 hover:!bg-sky-500/40 hover:!text-white max-w-[180px]"
+                        title={link.url}
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                        <span className="truncate">{link.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
+          </div>
         </div>
 
         {/* Bottom Footer Row: Summary left + [Open ↗] [Clear all] [Dismiss] right */}
-        <div className="flex items-center justify-between pt-2 border-t border-white/15 text-[11.5px] shrink-0">
+        <div ref={notifFooterRef} className="flex items-center justify-between pt-1.5 border-t border-white/15 text-[11px] shrink-0">
           <span className="font-semibold truncate" style={{ color: "var(--island-muted)" }}>
             {appMsgCount} {appMsgCount === 1 ? "message" : "messages"} · {appCount}{" "}
             {appCount === 1 ? "app" : "apps"}
@@ -1067,8 +1183,40 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
             })}
           </div>}
 
-          {/* Center Transport Buttons with Increased Gap (gap-6 = 24px) */}
-          <div className="relative z-10 flex items-center justify-center gap-6">
+          {/* Center Transport Buttons with Shuffle + Favorite (gap-4 = 16px) */}
+          <div className="relative z-10 flex items-center justify-center gap-4">
+            <button
+              type="button"
+              title={
+                mediaSession.controls.can_shuffle
+                  ? mediaSession.controls.is_shuffle_active
+                    ? "Shuffle On — Click to turn off"
+                    : "Shuffle Off — Click to shuffle"
+                  : "Shuffle not supported by this player"
+              }
+              aria-label="Toggle shuffle"
+              disabled={isMediaCommandPending || !mediaSession.controls.can_shuffle}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMediaCommand("shuffle");
+              }}
+              className={`w-7 h-7 rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.22)] flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 active:scale-90 disabled:opacity-30 disabled:cursor-not-allowed ${
+                mediaSession.controls.is_shuffle_active
+                  ? "text-white ring-1 ring-white/40"
+                  : "text-white/75 hover:text-white"
+              } ${isMediaCommandPending ? "pointer-events-none opacity-40" : ""}`}
+              style={{
+                background: mediaSession.controls.is_shuffle_active
+                  ? "color-mix(in srgb, var(--theme-accent) 45%, #0f172a)"
+                  : "color-mix(in srgb, var(--theme-accent-secondary) 28%, #0f172a)",
+                borderColor: mediaSession.controls.is_shuffle_active
+                  ? "var(--theme-accent)"
+                  : "color-mix(in srgb, var(--theme-accent) 35%, transparent)",
+              }}
+            >
+              <Shuffle className="w-3.5 h-3.5" strokeWidth={2.3} />
+            </button>
+
             <button
               type="button"
               title="Previous"
@@ -1166,6 +1314,34 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 <polyline points="13 17 18 12 13 7" />
                 <polyline points="6 17 11 12 6 7" />
               </svg>
+            </button>
+
+            <button
+              type="button"
+              title={isTrackFavorite ? "Remove from ORBIT Favorites" : "Favorite in ORBIT"}
+              aria-label={isTrackFavorite ? "Remove track from favorites" : "Favorite track in ORBIT"}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleTrackFavorite();
+              }}
+              className={`w-7 h-7 rounded-full border shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.22)] flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 active:scale-90 ${
+                isTrackFavorite
+                  ? "text-rose-400 border-rose-400/75 bg-rose-500/25 shadow-[0_0_12px_rgba(244,63,94,0.45)]"
+                  : "text-white/75 hover:text-rose-300"
+              }`}
+              style={
+                isTrackFavorite
+                  ? undefined
+                  : {
+                      background: "color-mix(in srgb, var(--theme-accent-secondary) 28%, #0f172a)",
+                      borderColor: "color-mix(in srgb, var(--theme-accent) 35%, transparent)",
+                    }
+              }
+            >
+              <Heart
+                className={`w-3.5 h-3.5 ${isTrackFavorite ? "fill-rose-400" : ""}`}
+                strokeWidth={2.3}
+              />
             </button>
           </div>
         </div>
@@ -1555,8 +1731,6 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
             {[
               { label: "5m", secs: 300 },
               { label: "15m", secs: 900 },
-              { label: "25m", secs: 1500 },
-              { label: "45m", secs: 2700 },
             ].map(({ label, secs }) => {
               const isPresetActive = timerRemainingSecs > 0 && timerTotalSecs === secs;
               return (
@@ -1586,6 +1760,19 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowCustomTimerPicker(true);
+              }}
+              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold orbit-pill-badge-3d hover:!bg-sky-500/35 hover:!border-sky-300/80 hover:!text-white transition-all cursor-pointer flex items-center space-x-1"
+              style={{ color: "var(--island-text)" }}
+              title="Set custom round-clock timer (hours & minutes)"
+            >
+              <Clock className="w-3 h-3" strokeWidth={2.2} />
+              <span>Custom</span>
+            </button>
           </div>
         )}
       </div>

@@ -12,6 +12,15 @@ import { ShelfItem } from "../types/shelf";
 export interface LiveBackdropSnapshot {
   dataUrl: string;
   avgLuminance: number;
+  hash: string;
+}
+
+export interface LanShareSession {
+  url: string;
+  qrSvg: string;
+  fileCount: number;
+  primaryName: string;
+  expiresInSecs: number;
 }
 
 // Latest rendered compact pill width (logical px). Updated by the island UI; consumed by setIslandState.
@@ -245,6 +254,14 @@ export const ipc = {
 
   sendFilesToOneDrive: async (paths: string[]): Promise<string> => {
     return invoke<string>("send_files_to_onedrive", { paths });
+  },
+
+  startLanShare: async (paths: string[]): Promise<LanShareSession> => {
+    return invoke<LanShareSession>("start_lan_share", { paths });
+  },
+
+  stopLanShare: async (): Promise<void> => {
+    return invoke<void>("stop_lan_share");
   },
 
   saveDroppedWebAsset: async (url: string, kind: "image" | "video"): Promise<ShelfItem> => {
