@@ -1,97 +1,133 @@
 # ORBIT Island
 
-**A glanceable desktop companion for Windows 11.**
+**A Liquid Glass Dynamic Island companion for Windows 11.**
 
-[![Latest release](https://img.shields.io/badge/Latest%20release-v3.3.6-2ea44f)](https://github.com/Dineswarkumar/Orbit-Island/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v3.3.10-00d4ff)](https://github.com/Dineswarkumar/Orbit-Island/releases)
 [![Windows 11](https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri)](https://tauri.app/)
 [![MIT License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-ORBIT is a compact desktop overlay built with Rust, Tauri, React, and TypeScript. It brings notifications, media controls, timers, calendar events, file staging, and system status into one expandable island at the top of the screen.
+ORBIT is a compact desktop overlay built with **Rust, Tauri 2, React, and TypeScript**. It brings Windows notifications, live media controls, a focus timer, calendar tasks, a persistent file & text shelf with local LAN drop sharing, and real-time hardware telemetry into a floating Liquid Glass island at the top of your screen.
 
-**Download:** [Get the latest published release from GitHub Releases](https://github.com/Dineswarkumar/Orbit-Island/releases/latest).
+<p align="center">
+  <img src="docs/screenshots/compact-pill.png" width="300" alt="ORBIT Island v3.3.10 compact pill showing time and weather" />
+</p>
 
-> **Release status:** v3.3.6 is the latest published release. This repository includes follow-up source changes that have not been published as a newer installer. Use the Releases page for the supported download.
+**Download:** [Get releases from GitHub Releases](https://github.com/Dineswarkumar/Orbit-Island/releases)
 
-## Features
+> **Source status:** The repository is at **v3.3.10** (release installers can also be built locally from source with `npm run tauri -- build`).
 
-- **Notifications:** View grouped Windows notifications, control previews, and choose notification privacy behavior.
-- **Media:** Control the active Windows media session and view a live audio spectrum.
-- **Focus and calendar:** Use a focus timer, reminders, and a local calendar with event import.
-- **File Shelf:** Stage files, links, and text snippets. Keep a path reference or make a managed copy.
-- **Windows integration:** Use the Windows Share panel, media controls, tray controls, and camera and microphone activity indicators.
-- **System status:** View CPU, GPU, memory, storage, network, and battery information when available.
-- **Appearance and shortcuts:** Choose themes, adjust the island, and use global keyboard shortcuts.
-- **Optional weather:** Weather lookup is optional and can be enabled in Settings.
+---
 
-## Latest release: v3.3.6
+## What's New in v3.3.10
 
-This release focuses on reliability, privacy, and a cleaner daily workflow.
+- **Memory & Performance Optimization:** Added WebView2 GPU tile/raster memory limits, background working-set trimming, idle live-backdrop pausing, and lazy loading for heavy Liquid Glass shader layers.
+- **Refined Liquid Glass UI & Smooth Transitions:** Upgraded glass refraction, specular borders, and fluid view transitions with crisp text legibility across light, bright, and dark wallpapers.
+- **App-Grouped Notification Center & Hover Previews:**
+  - Notifications group cleanly by originating app with **normalized, consistent app icons** and **app-colored headings**.
+  - Responsive hover preview cards adapt cleanly to longer message bodies with **View** and non-destructive **Dismiss** controls.
+  - Automatic detection and one-click copy for **OTP codes** and **clickable links**, plus **Open**, **Clear all**, and **Dismiss** footer actions.
+- **Custom Circular Clock Focus Timer:** Replaced static `25m` / `45m` buttons with a custom interactive **hours → minutes circular dial picker** alongside quick `5m` and `15m` focus presets.
+- **Upgraded Persistent Shelf & LAN Drop Share:**
+  - Filter staged items across **All**, **Files**, **Links**, and **Text** with per-item **Copy**, **Open**, and **Remove** buttons plus drag-out support.
+  - Added **LAN Drop Share** in the drag-and-drop tray to host dropped files locally over Wi-Fi/LAN with an instant **QR code** and URL.
+- **Enhanced Media & Hardware Telemetry:**
+  - Added **Favorite** and **Shuffle** controls in the media view, improved cover art fallback, and click-to-focus redirection to the playing app or browser.
+  - Enlarged, color-differentiated quick utility indicators (**Wi-Fi**, **Bluetooth**, **Location**, **Hotspot**, **Airplane Mode**) and **Battery** charging/level states alongside one-click **RAM Boost**.
 
-- Added notification privacy scopes, with a migration that preserves existing privacy settings.
-- Simplified notification and Shelf controls; Shelf storage mode is now in the add menu.
-- Made live backdrop sampling sequential and less frequent while idle to avoid overlapping captures.
-- Reused the in-memory configuration for notification polling instead of reopening the settings file every second.
-- Kept panic recovery available to supervised background workers in release builds.
+---
 
-For the installer and full release history, see [GitHub Releases](https://github.com/Dineswarkumar/Orbit-Island/releases).
+## Interface Showcase (v3.3.10)
 
-## Screenshots
-
-These screenshots show an earlier interface version; current controls may differ.
-
-| Home | Notifications |
+| Compact Pill | Home & Focus Timer |
 | :---: | :---: |
-| <img src="docs/screenshots/liquid-glass-home-light.png" width="420" alt="ORBIT home island in light theme" /> | <img src="docs/screenshots/liquid-glass-notification-expanded.png" width="420" alt="Expanded ORBIT notification view" /> |
+| <img src="docs/screenshots/compact-pill.png" width="420" alt="ORBIT v3.3.10 compact pill with time and weather" /> | <img src="docs/screenshots/home-focus.jpg" width="420" alt="ORBIT v3.3.10 expanded home view with Shelf, Notifications, Settings, and Focus presets" /> |
 
-| Calendar | Dark theme |
+| Notification Hover Preview | Grouped Notification Center |
 | :---: | :---: |
-| <img src="docs/screenshots/liquid-glass-calendar.png" width="420" alt="ORBIT calendar view" /> | <img src="docs/screenshots/liquid-glass-home-dark.png" width="420" alt="ORBIT home island in dark theme" /> |
+| <img src="docs/screenshots/notification-preview.jpg" width="420" alt="ORBIT v3.3.10 notification hover preview with app icon, colored title, View and Dismiss buttons" /> | <img src="docs/screenshots/notifications-expanded.jpg" width="420" alt="ORBIT v3.3.10 grouped notification center with app tabs and action footer" /> |
+
+| Persistent File & Text Shelf | Calendar & Tasks |
+| :---: | :---: |
+| <img src="docs/screenshots/file-shelf.jpg" width="420" alt="ORBIT v3.3.10 Shelf view with All, Files, Links, and Text tabs and per-item actions" /> | <img src="docs/screenshots/calendar-schedule.jpg" width="420" alt="ORBIT v3.3.10 monthly calendar with event highlights and Task view" /> |
+
+| Hardware Monitor & Quick Status | ORBIT Control Center (Settings) |
+| :---: | :---: |
+| <img src="docs/screenshots/hardware-monitor.jpg" width="420" alt="ORBIT v3.3.10 hardware telemetry, RAM Boost, network speeds, battery, and radio status icons" /> | <img src="docs/screenshots/settings-control-center.jpg" width="420" alt="ORBIT v3.3.10 Settings window showing placement, time format, edge gap, and compact slot options" /> |
+
+---
+
+## Core Features
+
+- **Notification Hub:** Real-time Windows notification listener with app grouping, hover previews, OTP/link extraction, app switching on Open, privacy scopes, and non-destructive local dismiss.
+- **Media Island:** Windows Media Session (SMTC) integration with album art, live audio spectrum visualizer, playback/shuffle/favorite controls, and click-to-focus source app.
+- **Focus & Calendar:** Quick focus presets, custom circular dial timer, monthly calendar view, task reminders, and `.ics` / `.csv` schedule import.
+- **File Shelf & Drop Tray:** Drag files, links, or text snippets onto the island to copy, launch via **Windows Share**, send to **OneDrive** / custom web apps, share over **LAN via QR code**, or keep in a persistent Shelf across restarts.
+- **Hardware & Quick Status:** Live **CPU**, **GPU**, **RAM** (with one-click **RAM Boost** working-set trim), **Disk**, **Network**, and **Battery** status plus **Wi-Fi**, **Bluetooth**, **Location**, **Hotspot**, and **Airplane Mode** indicators.
+- **Control Center & Customization:** Dedicated `ORBIT Settings` window for **System / Light / Dark / Sync** themes, island screen alignment, top edge gap (`1px–15px`), expand-on-click vs. hover, fullscreen auto-hide, tray toggle, right-slot modes (**Weather**, **3D ORBIT**, **Windows**, **Apple**), and global hotkeys.
+
+---
 
 ## Requirements
 
-- Windows 11
-- WebView2 Runtime
-- For development: Node.js 18 or later, Rust 1.90 or later, and the Microsoft C++ Build Tools
+- **OS:** Windows 11
+- **Runtime:** Microsoft Edge WebView2 Runtime
+- **For building from source:** Node.js 18+, Rust 1.90+, and Microsoft C++ Build Tools
 
-## Run from source
+---
+
+## Run from Source
 
 From the repository root:
 
-    npm ci
-    npm run tauri -- dev
+```powershell
+npm ci
+npm run tauri -- dev
+```
 
-Build the frontend:
+Build the frontend bundle:
 
-    npm run build
+```powershell
+npm run build
+```
 
-Run the Rust test suite:
+Run the Rust unit and security test suite:
 
-    cargo test --locked --manifest-path src-tauri/Cargo.toml
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
 
-Build a Windows release installer:
+Build the Windows NSIS release installer:
 
-    npm run tauri -- build
+```powershell
+npm run tauri -- build
+```
 
-The installer is written under:
+Generated release artifacts are written under:
+- `src-tauri/target/release/orbit.exe`
+- `src-tauri/target/release/bundle/nsis/`
 
-    src-tauri/target/release/bundle/nsis/
+---
 
-## Privacy notes
+## Privacy & Security Notes
 
-- Notification access and activity indicators use Windows APIs on the local device.
-- Weather requests are made only when weather is enabled.
-- ORBIT does not monitor the clipboard in the background.
-- Files sent to a pinned website are staged in the Shelf and opened for manual upload; ORBIT does not attach them to a website automatically.
+- Notification reading, media controls, and hardware/activity telemetry run locally using Windows APIs.
+- Weather requests only run when a weather right-slot / weather integration is enabled.
+- Dangerous executable extensions are blocked from direct launch in the File Shelf, and path validation rejects traversal/UNC/device-namespace inputs.
+- Pinned web destinations open manually in your browser; ORBIT never uploads Shelf items automatically.
 
-## Project layout
+---
 
-- .github/workflows — CI checks
-- src — React interface
-- src-tauri/src — Rust and Windows integrations
-- docs/screenshots — Interface screenshots
-- site — Project website
-- native-spike — Standalone native UI experiment
+## Project Layout
+
+- `.github/workflows` — CI build and test workflows
+- `src` — React, TypeScript, and Liquid Glass UI components
+- `src-tauri/src` — Rust backend, Windows API integrations, and Tauri IPC commands
+- `docs/screenshots` — Current ORBIT v3.3.10 interface screenshots
+- `scripts` — Memory measurement and release checksum scripts
+- `site` — Project landing page
+
+---
 
 ## License
 
