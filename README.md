@@ -4,6 +4,7 @@
 
 [![Version](https://img.shields.io/badge/Version-v3.3.10-00d4ff)](https://github.com/Dineswarkumar/Orbit-Island/releases)
 [![Windows 11](https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/windows/windows-11)
+[![Rust](https://img.shields.io/badge/Rust-1.90%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2.x-24C8D8?logo=tauri)](https://tauri.app/)
 [![MIT License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -65,6 +66,13 @@ ORBIT is a compact desktop overlay built with **Rust, Tauri 2, React, and TypeSc
 - **File Shelf & Drop Tray:** Drag files, links, or text snippets onto the island to copy, launch via **Windows Share**, send to **OneDrive** / custom web apps, share over **LAN via QR code**, or keep in a persistent Shelf across restarts.
 - **Hardware & Quick Status:** Live **CPU**, **GPU**, **RAM** (with one-click **RAM Boost** working-set trim), **Disk**, **Network**, and **Battery** status plus **Wi-Fi**, **Bluetooth**, **Location**, **Hotspot**, and **Airplane Mode** indicators.
 - **Control Center & Customization:** Dedicated `ORBIT Settings` window for **System / Light / Dark / Sync** themes, island screen alignment, top edge gap (`1px–15px`), expand-on-click vs. hover, fullscreen auto-hide, tray toggle, right-slot modes (**Weather**, **3D ORBIT**, **Windows**, **Apple**), and global hotkeys.
+
+---
+
+## Architecture & Tech Stack (Rust + Tauri 2)
+
+- **Rust Core (`src-tauri/src`):** Native Windows 11 APIs (WinRT notifications, SMTC media sessions, real-time audio spectrum DSP, hardware/battery/radio telemetry, SQLite File Shelf, local LAN HTTP/QR share server, icon normalization, and working-set RAM trimming) with supervised panic recovery and zero Electron overhead.
+- **Tauri 2 + React/TypeScript UI (`src`):** Lightweight WebView2 shell rendering the Liquid Glass interface, animations, circular focus timer, and Settings Control Center over typed IPC commands.
 
 ---
 
